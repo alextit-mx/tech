@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Quote;
+use App\Models\Sale;
 use App\Models\ServiceOrder;
 use App\Models\ServicePlan;
 use App\Models\User;
@@ -44,6 +45,7 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard', [
             'stats' => $stats,
+            'salesToday' => ['count' => Sale::whereDate('created_at', today())->where('status', 'completed')->count(), 'total' => (float) Sale::whereDate('created_at', today())->where('status', 'completed')->sum('total')],
             'sellers' => $sellers,
             'margin' => $margin,
             'recent' => Quote::with('customer:id,name')->whereNull('user_id')->latest()->limit(6)->get(['id', 'folio', 'customer_id', 'source', 'total', 'build_name', 'created_at', 'status', 'valid_until']),

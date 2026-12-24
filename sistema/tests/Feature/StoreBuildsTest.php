@@ -118,10 +118,24 @@ class StoreBuildsTest extends TestCase
         $this->assertStringContainsString('<v>499</v>', $all);
     }
 
-    public function test_header_shows_login_or_panel_at_the_end_without_mode_switch(): void
+    public function test_staff_access_is_only_in_the_footer(): void
     {
-        $this->get('/tienda')->assertOk()->assertSee('Entrar')->assertSee('href="/login"', false)->assertDontSee('data-mode-toggle', false);
-        $this->actingAs(User::factory()->create(['role' => 'seller']))->get('/tienda')->assertOk()->assertSee('Mi panel')->assertSee('account-link is-in', false);
+        foreach ([null, User::factory()->create(['role' => 'seller'])] as $user) {
+            if ($user) {
+                $this->actingAs($user);
+            }
+
+            $response = $this->get('/');
+            $response->assertOk()->assertDontSee('account-link')->assertDontSee('data-mode-toggle', false);
+            preg_match('/<header class="site-header">(.*?)<\/header>/s', $response->getContent(), $header);
+            preg_match('/<footer class="site-footer">(.*?)<\/footer>/s', $response->getContent(), $footer);
+            $this->assertStringNotContainsString('Entrar', $header[1]);
+            $this->assertStringNotContainsString('/login', $header[1]);
+            $this->assertStringNotContainsString('/admin', $header[1]);
+            $this->assertStringContainsString($user ? 'Ir al portal' : 'Acceso del personal', $footer[1]);
+            $this->assertStringContainsString('href="'.($user ? route('admin.dashboard') : route('login')).'"', $footer[1]);
+            $this->assertStringNotContainsString($user ? 'Acceso del personal' : 'Ir al portal', $footer[1]);
+        }
     }
 
     public function test_build_total_availability_and_publish_rules(): void
@@ -131,7 +145,7 @@ class StoreBuildsTest extends TestCase
         $build = $this->build($parts);
 
         $this->assertSame(8000.0, $build->total());
-        $this->assertSame(['low', 'Llega mañana'], $build->availability());
+        $this->assertSame(['low', 'Disponible en 24 horas'], $build->availability());
 
         $parts['ram']->update(['price_mode' => 'quote']);
         $this->assertNull($build->fresh()->load('products')->total());
@@ -161,7 +175,7 @@ class StoreBuildsTest extends TestCase
         $this->actingAs($seller)->get('/admin/builds')->assertOk()->assertInertia(fn ($page) => $page->component('admin/Builds')->has('builds', 1));
         $this->actingAs($seller)->get("/admin/builds/{$build->id}/edit")->assertOk()->assertInertia(fn ($page) => $page->component('admin/BuildForm')->has('parts', 8));
         $this->actingAs($seller)->getJson("/admin/builds/parts?slot=motherboard&current[cpu]={$parts['cpu']->id}")->assertOk()->assertJsonPath('items.0.issue', null);
-        $this->actingAs($seller)->get("/admin/products/{$parts['cpu']->id}/edit")->assertOk()->assertInertia(fn ($page) => $page->component('admin/ProductForm'));
+        $this->actingAs($seller)->get("/admin/products/{$parts['cpu']->id}/edit")->assertRedirect(route('admin.products', ['editar' => $parts['cpu']->id]));
     }
 
     public function test_store_shows_builds_rails_and_build_page(): void

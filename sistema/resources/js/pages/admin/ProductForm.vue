@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ArrowLeft, ExternalLink, Plus } from '@lucide/vue';
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
-import { toast } from 'vue-sonner';
+import { ExternalLink, Plus } from '@lucide/vue';
+import { computed, onMounted, ref } from 'vue';
 import SpecInput from '@/components/SpecInput.vue';
 import type { SpecSchema } from '@/lib/specs';
-import AlertError from '@/components/AlertError.vue';
+import InputError from '@/components/InputError.vue';
+import ModalActions from '@/components/portal/modal/ModalActions.vue';
+import ModalFormError from '@/components/portal/modal/ModalFormError.vue';
+import { useModalForm } from '@/composables/useModalForm';
+import { store, update } from '@/routes/admin/products';
 import ImageUploader from '@/components/ImageUploader.vue';
 import type { ProductImg } from '@/components/ImageUploader.vue';
 import { Button } from '@/components/ui/button';
@@ -17,8 +19,10 @@ const props = defineProps<{
     product: any | null;
     categories: { id: number; name: string; builder_slot: string | null }[];
     brands: { id: number; name: string }[];
+    photos?: boolean;
+    onPhotos?: () => void;
 }>();
-const form = useForm({
+const { form, message, send, controls, complete } = useModalForm({
     sku: props.product?.sku ?? '',
     name: props.product?.name ?? '',
     model: props.product?.model ?? '',
@@ -35,7 +39,8 @@ const form = useForm({
     stock_24h: props.product?.stock_24h ?? 0,
     is_published: props.product?.is_published ?? false,
     is_featured: props.product?.is_featured ?? false,
-    specs: props.product?.specs ?? {},
+    keep_without_price_list: props.product?.keep_without_price_list ?? false,
+    specs: structuredClone(props.product?.specs ?? {}),
     confirm_specs: false,
     warranty_months: props.product?.warranty_months ?? null,
 });
@@ -68,7 +73,9 @@ const specSource = (key: string) =>
         ? 'Manual'
         : (sourceLabels[props.product?.spec_sources?.[key]] ?? 'Por confirmar');
 const customSpecs = ref<Array<{ name: string; value: string }>>(
-    Array.isArray(props.product?.specs) ? props.product.specs : [],
+    Array.isArray(props.product?.specs)
+        ? structuredClone(props.product.specs)
+        : [],
 );
 
 const sections = [
@@ -115,105 +122,89 @@ const belowCost = computed(() => {
     );
 });
 
-let submitting = false;
-let leaving = false;
-function save(after: 'stay' | 'shop' = 'stay') {
-    submitting = true;
-    leaving = after === 'shop';
-    const url = props.product
-        ? `/admin/products/${props.product.id}`
-        : '/admin/products';
-    form.transform((d) => ({
-        ...d,
-        specs: slot.value ? d.specs : customSpecs.value,
-        after,
-        _method: props.product ? 'patch' : 'post',
-    })).post(url, {
-        preserveScroll: true,
-        onSuccess: () => {
-            form.confirm_specs = false;
-            form.defaults();
-            if (props.product) toast.success('Producto guardado.');
-        },
-        onError: () => toast.error('Revisa los campos marcados.'),
-        onFinish: () => (submitting = false),
-    });
+const initialSpecs = JSON.stringify(customSpecs.value);
+const photosBusy = ref(false);
+const photosPending = ref(false);
+const formBody = ref<HTMLFormElement>();
+
+function scrollToSection(id: string) {
+    formBody.value?.querySelector('#' + id)?.scrollIntoView({ block: 'start' });
+}
+onMounted(() => {
+    if (props.photos) scrollToSection('fotos');
+});
+
+function save(after?: 'photos' | 'shop') {
+    if (photosBusy.value || photosPending.value || form.processing) return;
+    if (after === 'shop') {
+        const shop = window.open('', '_blank');
+        if (shop) shop.opener = null;
+        void submit(after, shop);
+        return;
+    }
+    void submit(after);
 }
 
-/* Aviso de cambios sin guardar al salir. */
-function beforeUnload(e: BeforeUnloadEvent) {
-    if (form.isDirty && !leaving) e.preventDefault();
-}
-let off: (() => void) | undefined;
-onMounted(() => {
-    window.addEventListener('beforeunload', beforeUnload);
-    off = router.on(
-        'before',
-        () =>
-            submitting ||
-            !form.isDirty ||
-            confirm('Tienes cambios sin guardar. ¿Salir de todos modos?'),
+async function submit(after?: 'photos' | 'shop', shop?: Window | null) {
+    let saved = false;
+    await send<{ id: number; shop: string | null }>(
+        props.product ? 'PATCH' : 'POST',
+        props.product ? update.url(props.product.id) : store.url(),
+        { ...form.data(), specs: slot.value ? form.specs : customSpecs.value },
+        (result) => {
+            saved = true;
+            if (shop && result.shop) shop.location.href = result.shop;
+            else shop?.close();
+            complete({ id: result.id, photos: after === 'photos' });
+        },
     );
-    if (props.product && new URLSearchParams(location.search).has('fotos')) {
-        toast.success('Producto creado. Ahora agrega sus fotos.');
-        void nextTick(() =>
-            document
-                .getElementById('fotos')
-                ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-        );
-    }
-});
-onBeforeUnmount(() => {
-    window.removeEventListener('beforeunload', beforeUnload);
-    off?.();
-});
+    if (!saved) shop?.close();
+}
+controls(
+    save,
+    () =>
+        photosPending.value ||
+        JSON.stringify(customSpecs.value) !== initialSpecs,
+    () => photosBusy.value,
+);
 const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
 </script>
 
 <template>
-    <Head :title="product ? 'Editar producto' : 'Nuevo producto'" />
-    <section
-        class="mx-auto grid w-full max-w-6xl gap-4 p-4 pb-0 md:p-6 md:pb-0"
-    >
-        <header class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-                <Link
-                    href="/admin/products"
-                    class="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-                    ><ArrowLeft class="size-4" /> Productos</Link
+    <section class="portal-product-form">
+        <div class="portal-product-sections">
+            <nav
+                aria-label="Secciones del producto"
+                class="flex min-w-0 gap-2 overflow-auto"
+            >
+                <button
+                    v-for="s in sections"
+                    :key="s.id"
+                    type="button"
+                    class="portal-chip shrink-0"
+                    @click="scrollToSection(s.id)"
                 >
-                <h1 class="mt-1 text-2xl font-bold tracking-tight md:text-3xl">
-                    {{ product ? product.name : 'Nuevo producto' }}
-                </h1>
-            </div>
+                    {{ s.label }}
+                </button>
+            </nav>
             <a
                 v-if="product?.is_published"
                 :href="`/producto/${product.slug}`"
                 target="_blank"
                 rel="noopener"
-                class="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-                >Ver en tienda <ExternalLink class="size-3.5"
-            /></a>
-        </header>
-
-        <div class="grid gap-6 lg:grid-cols-[180px_minmax(0,1fr)_280px]">
-            <nav class="hidden lg:block" aria-label="Secciones">
-                <ul class="sticky top-6 grid gap-1 text-sm">
-                    <li v-for="s in sections" :key="s.id">
-                        <a
-                            :href="`#${s.id}`"
-                            class="block rounded-md px-3 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                            >{{ s.label }}</a
-                        >
-                    </li>
-                </ul>
-            </nav>
-
-            <form class="grid min-w-0 gap-6" @submit.prevent="save()">
-                <AlertError
-                    v-if="Object.keys(form.errors).length"
-                    :errors="Object.values(form.errors)"
-                />
+                class="portal-chip shrink-0"
+            >
+                Ver en tienda <ExternalLink class="size-4" aria-hidden="true" />
+            </a>
+        </div>
+        <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_215px]">
+            <form
+                ref="formBody"
+                class="grid min-w-0 gap-4"
+                novalidate
+                @submit.prevent="save()"
+            >
+                <ModalFormError :message="message" />
 
                 <section
                     id="general"
@@ -221,31 +212,42 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                 >
                     <h2 class="text-lg font-semibold md:col-span-2">General</h2>
                     <label class="grid gap-1 text-sm md:col-span-2"
-                        >Nombre<Input v-model="form.name" required
+                        >Nombre<Input
+                            v-model="form.name"
+                            name="name"
+                            :aria-invalid="!!form.errors.name"
+                            required /><InputError :message="form.errors.name"
                     /></label>
                     <label class="grid gap-1 text-sm"
                         >Modelo<Input
                             v-model="form.model"
-                            maxlength="255"
-                        /><small
-                            v-if="form.errors.model"
-                            class="text-destructive"
-                            >{{ form.errors.model }}</small
-                        ></label
-                    >
+                            name="model"
+                            :aria-invalid="!!form.errors.model"
+                            maxlength="255" /><InputError
+                            :message="form.errors.model"
+                    /></label>
                     <label class="grid gap-1 text-sm"
-                        >SKU<Input v-model="form.sku" required
+                        >SKU<Input
+                            v-model="form.sku"
+                            name="sku"
+                            :aria-invalid="!!form.errors.sku"
+                            required /><InputError :message="form.errors.sku"
                     /></label>
                     <label class="grid gap-1 text-sm"
                         >Garantía (meses)<Input
                             v-model.number="form.warranty_months"
+                            name="warranty_months"
+                            :aria-invalid="!!form.errors.warranty_months"
                             type="number"
-                            min="0"
+                            min="0" /><InputError
+                            :message="form.errors.warranty_months"
                     /></label>
                     <label class="grid gap-1 text-sm"
                         >Categoría
                         <select
                             v-model="form.category_id"
+                            name="category_id"
+                            :aria-invalid="!!form.errors.category_id"
                             required
                             :class="field"
                         >
@@ -258,10 +260,16 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                                 {{ c.name }}
                             </option>
                         </select>
-                    </label>
+                        <InputError :message="form.errors.category_id"
+                    /></label>
                     <label class="grid gap-1 text-sm"
                         >Marca
-                        <select v-model="form.brand_id" :class="field">
+                        <select
+                            v-model="form.brand_id"
+                            name="brand_id"
+                            :aria-invalid="!!form.errors.brand_id"
+                            :class="field"
+                        >
                             <option value="">Sin marca</option>
                             <option
                                 v-for="b in brands"
@@ -271,11 +279,15 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                                 {{ b.name }}
                             </option>
                         </select>
-                    </label>
+                        <InputError :message="form.errors.brand_id"
+                    /></label>
                     <label class="grid gap-1 text-sm md:col-span-2"
                         >Condición o nota breve<Input
                             v-model="form.short_description"
-                            placeholder="Ej. Caja abierta, Remate"
+                            name="short_description"
+                            :aria-invalid="!!form.errors.short_description"
+                            placeholder="Ej. Caja abierta, Remate" /><InputError
+                            :message="form.errors.short_description"
                     /></label>
                 </section>
 
@@ -289,32 +301,49 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                     <label class="grid gap-1 text-sm"
                         >Precio con IVA<Input
                             v-model.number="form.price"
+                            name="price"
+                            :aria-invalid="!!form.errors.price"
                             type="number"
                             step=".01"
                             min="0"
-                            placeholder="Vacío = Cotizar"
+                            placeholder="Vacío = Cotizar" /><InputError
+                            :message="form.errors.price"
                     /></label>
                     <label class="grid gap-1 text-sm"
                         >En la tienda
-                        <select v-model="form.price_mode" :class="field">
+                        <select
+                            v-model="form.price_mode"
+                            name="price_mode"
+                            :aria-invalid="!!form.errors.price_mode"
+                            :class="field"
+                        >
                             <option value="show">Mostrar precio</option>
                             <option value="quote">Cotizar</option>
                         </select>
-                    </label>
+                        <InputError :message="form.errors.price_mode"
+                    /></label>
                     <label class="grid gap-1 text-sm"
                         >Costo<Input
                             v-model.number="form.cost"
+                            name="cost"
+                            :aria-invalid="!!form.errors.cost"
                             type="number"
                             step=".01"
-                            min="0"
+                            min="0" /><InputError :message="form.errors.cost"
                     /></label>
                     <label class="grid gap-1 text-sm"
                         >Moneda del costo
-                        <select v-model="form.cost_currency" :class="field">
+                        <select
+                            v-model="form.cost_currency"
+                            name="cost_currency"
+                            :aria-invalid="!!form.errors.cost_currency"
+                            :class="field"
+                        >
                             <option>MXN</option>
                             <option>USD</option>
                         </select>
-                    </label>
+                        <InputError :message="form.errors.cost_currency"
+                    /></label>
                     <p
                         v-if="belowCost"
                         class="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-700 md:col-span-2 dark:text-amber-400"
@@ -324,14 +353,19 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                     <label class="grid gap-1 text-sm"
                         >Entrega inmediata (en tienda)<Input
                             v-model.number="form.stock"
+                            name="stock"
+                            :aria-invalid="!!form.errors.stock"
                             type="number"
-                            min="0"
+                            min="0" /><InputError :message="form.errors.stock"
                     /></label>
                     <label class="grid gap-1 text-sm"
                         >Llega en 24 h<Input
                             v-model.number="form.stock_24h"
+                            name="stock_24h"
+                            :aria-invalid="!!form.errors.stock_24h"
                             type="number"
-                            min="0"
+                            min="0" /><InputError
+                            :message="form.errors.stock_24h"
                     /></label>
                     <details
                         v-if="product?.price_changes?.length"
@@ -382,7 +416,12 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                         v-if="product"
                         :product-id="product.id"
                         :images="images"
-                        @change="images = $event"
+                        @change="
+                            images = $event;
+                            onPhotos?.();
+                        "
+                        @busy="photosBusy = $event"
+                        @pending="photosPending = $event"
                     />
                     <p
                         v-else
@@ -437,6 +476,10 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                         "
                         >Confirmar ficha</Button
                     >
+                    <InputError
+                        :message="form.errors.specs"
+                        class="md:col-span-2"
+                    />
                     <template v-if="slot && fields[slot]">
                         <label
                             v-for="key in fields[slot]"
@@ -489,27 +532,54 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                         <label class="flex items-center gap-2"
                             ><input
                                 v-model="form.is_published"
-                                type="checkbox"
-                            />
-                            Publicado en la tienda</label
-                        >
+                                name="is_published"
+                                :aria-invalid="!!form.errors.is_published"
+                                type="checkbox" />
+                            Publicado en la tienda<InputError
+                                :message="form.errors.is_published"
+                        /></label>
                         <label class="flex items-center gap-2"
                             ><input
                                 v-model="form.is_featured"
-                                type="checkbox"
-                            />
-                            Destacado</label
+                                name="is_featured"
+                                :aria-invalid="!!form.errors.is_featured"
+                                type="checkbox" />
+                            Destacado<InputError
+                                :message="form.errors.is_featured"
+                        /></label>
+                        <label class="flex items-center gap-2"
+                            ><input
+                                v-model="form.keep_without_price_list"
+                                name="keep_without_price_list"
+                                type="checkbox" />
+                            No depende de la lista del proveedor (no se
+                            oculta si no viene en el Excel)</label
                         >
                     </div>
+                    <p
+                        v-if="props.product?.price_list_missing_since"
+                        class="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm text-amber-700 dark:text-amber-300"
+                    >
+                        Este producto no viene en la lista del proveedor desde el
+                        {{ new Date(props.product.price_list_missing_since).toLocaleDateString('es-MX', { timeZone: 'UTC' }) }}{{
+                            props.product.hidden_by_price_list ? ' y se ocultó de la tienda automáticamente' : ''
+                        }}. Si lo vendes por tu cuenta, marca «No depende de la lista del proveedor» y publícalo.
+                    </p>
                     <label class="grid gap-1 text-sm"
                         >Dirección (slug)<Input
                             v-model="form.slug"
-                            placeholder="Se genera con el nombre si lo dejas vacío"
+                            name="slug"
+                            :aria-invalid="!!form.errors.slug"
+                            placeholder="Se genera con el nombre si lo dejas vacío" /><InputError
+                            :message="form.errors.slug"
                     /></label>
                     <label class="grid gap-1 text-sm"
                         >Descripción<Textarea
                             v-model="form.description"
-                            rows="5"
+                            name="description"
+                            :aria-invalid="!!form.errors.description"
+                            rows="5" /><InputError
+                            :message="form.errors.description"
                     /></label>
                 </section>
             </form>
@@ -566,31 +636,35 @@ const field = 'h-9 w-full rounded-md border bg-background px-2 text-sm';
                 </div>
             </aside>
         </div>
-
-        <div
-            class="sticky bottom-0 z-40 -mx-4 border-t bg-background/95 backdrop-blur md:-mx-6"
-        >
-            <div class="flex flex-wrap items-center gap-2 px-4 py-3 md:px-6">
-                <span class="text-sm text-muted-foreground">{{
-                    form.isDirty ? 'Cambios sin guardar' : 'Todo guardado'
-                }}</span>
-                <span class="ml-auto flex gap-2">
-                    <Button
-                        v-if="product"
-                        variant="outline"
-                        :disabled="form.processing || !form.is_published"
-                        @click="save('shop')"
-                        >Guardar y ver en tienda</Button
-                    >
-                    <Button :disabled="form.processing" @click="save()">{{
-                        form.processing
-                            ? 'Guardando…'
-                            : product
-                              ? 'Guardar'
-                              : 'Crear producto'
-                    }}</Button>
-                </span>
-            </div>
-        </div>
     </section>
+    <ModalActions
+        :label="product ? 'Guardar producto' : 'Crear producto'"
+        :disabled="photosBusy || photosPending"
+        :processing="form.processing"
+        @submit="save()"
+    >
+        <template #context>
+            <span>{{
+                form.isDirty || JSON.stringify(customSpecs) !== initialSpecs
+                    ? 'Cambios sin guardar'
+                    : ''
+            }}</span>
+        </template>
+        <Button
+            v-if="!product"
+            type="button"
+            variant="outline"
+            :disabled="form.processing"
+            @click="save('photos')"
+            >Crear y agregar fotos</Button
+        >
+        <Button
+            v-else-if="form.is_published"
+            type="button"
+            variant="outline"
+            :disabled="form.processing || photosBusy || photosPending"
+            @click="save('shop')"
+            >Guardar y ver en tienda</Button
+        >
+    </ModalActions>
 </template>

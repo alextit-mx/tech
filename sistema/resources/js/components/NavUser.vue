@@ -30,21 +30,28 @@ const { isMobile, state } = useSidebar();
                         size="lg"
                         class="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                         data-test="sidebar-menu-button"
+                        :aria-label="`Menú de ${user.name}`"
                     >
-                        <UserInfo :user="user" />
-                        <ChevronsUpDown class="ml-auto size-4" />
+                        <UserInfo
+                            :user="user"
+                            :icon-only="!isMobile && state === 'collapsed'"
+                        />
+                        <ChevronsUpDown
+                            v-if="isMobile || state !== 'collapsed'"
+                            class="ml-auto size-4"
+                        />
                     </SidebarMenuButton>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent
-                    class="w-(--reka-dropdown-menu-trigger-width) min-w-56 rounded-lg"
+                    class="portal-layer w-(--reka-dropdown-menu-trigger-width) min-w-56 rounded-lg"
                     :side="
                         isMobile
                             ? 'bottom'
                             : state === 'collapsed'
-                              ? 'left'
+                              ? 'right'
                               : 'bottom'
                     "
-                    align="end"
+                    align="start"
                     :side-offset="4"
                 >
                     <UserMenuContent :user="user" />

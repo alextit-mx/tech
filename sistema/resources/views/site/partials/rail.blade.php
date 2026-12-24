@@ -1,5 +1,5 @@
 {{-- Carrusel horizontal de productos: desplazamiento con snap; las flechas las activa shop.js. --}}
-<section class="rail-section" id="{{ $id }}" data-rail data-autoplay-interval="4500" aria-roledescription="carrusel" aria-label="{{ $title }}">
+<section class="rail-section" id="{{ $id }}" data-rail data-autoplay-interval="7000" aria-roledescription="carrusel" aria-label="{{ $title }}">
     <header class="rail-head">
         <div>
             @if (! empty($eyebrow))<p class="eyebrow">{{ $eyebrow }}</p>@endif

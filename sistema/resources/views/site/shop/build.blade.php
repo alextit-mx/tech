@@ -12,12 +12,12 @@
         '@type' => 'Product',
         'name' => 'PC '.$build->name,
         'description' => $build->tagline ?: 'Equipo armado '.$use.' con '.$parts->count().' piezas compatibles.',
-        'image' => $image,
+        'image' => $image ? \App\Support\Seo::url(parse_url($image, PHP_URL_PATH)) : null,
         'category' => 'Computadoras de escritorio',
         'offers' => $total !== null ? [
             '@type' => 'Offer', 'priceCurrency' => 'MXN', 'price' => number_format($total, 2, '.', ''),
             'availability' => $level === 'ok' ? 'https://schema.org/InStock' : 'https://schema.org/BackOrder',
-            'url' => route('shop.build', $build), 'seller' => ['@type' => 'Organization', 'name' => 'Tech Computer'],
+            'url' => \App\Support\Seo::url(route('shop.build', $build, false)), 'seller' => ['@type' => 'Organization', 'name' => 'Tech Computer'],
         ] : null,
     ]);
 @endphp
@@ -42,6 +42,7 @@
     <nav class="crumbs" aria-label="Ruta">
         <a href="/tienda">Tienda</a>
         <a href="/tienda#equipos">Equipos armados</a>
+        <a href="{{ route('site.pc-gamer') }}">Más PC gamer</a>
         <span aria-current="page">{{ $build->name }}</span>
     </nav>
 
@@ -80,7 +81,7 @@
                 @foreach ($parts as $slot => $part)
                     @php($price = $part->trashed() || ! $part->is_published ? null : $part->publicPrice())
                     <li>
-                        <span @class(['bp-thumb', 'showcase', 'is-pending' => ! $part->imageUrl()])>@if ($part->imageUrl())<img src="{{ $part->imageUrl() }}" alt="" width="72" height="72" loading="lazy" />@else @include('site.partials.photo-pending') @endif</span>
+                        <span @class(['bp-thumb', 'showcase', 'is-pending' => ! $part->imageUrl()])>@if ($part->imageUrl())<x-product-image src="{{ $part->imageUrl() }}" alt="" width="72" height="72" sizes="72px" loading="lazy" />@else @include('site.partials.photo-pending') @endif</span>
                         <span class="bp-info">
                             <small>{{ \App\Models\Build::SLOT_LABELS[$slot] ?? $slot }}</small>
                             @if ($part->is_published && ! $part->trashed())

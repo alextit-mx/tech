@@ -45,7 +45,15 @@ class Build extends Model
 
     public function scopeLive(Builder $query): Builder
     {
-        return $query->where('is_published', true)->orderBy('sort')->orderBy('id');
+        return $query->publiclyVisible()->orderBy('sort')->orderBy('id');
+    }
+
+    public function scopePubliclyVisible(Builder $query): Builder
+    {
+        return $query->where('is_published', true)->has('products')
+            ->whereDoesntHave('products', fn ($q) => $q->where(fn ($p) => $p
+                ->whereNotNull('products.deleted_at')->orWhere('is_published', false)
+                ->orWhereDoesntHave('category', fn ($c) => $c->where('is_visible', true))));
     }
 
     /**
@@ -66,7 +74,10 @@ class Build extends Model
                 $rows[(int) $slotProducts[$slot]] = ['slot' => $slot, 'quantity' => 1];
             }
         }
-        $this->products()->sync($rows);
+        $changes = $this->products()->sync($rows);
+        if (collect($changes)->flatten()->isNotEmpty()) {
+            $this->touch();
+        }
         $this->unsetRelation('products');
         Cache::forget('shop.home');
     }
@@ -91,7 +102,7 @@ class Build extends Model
     {
         $level = $this->products->min(fn (Product $p) => $p->trashed() ? 0 : ($p->stock > 0 ? 2 : ($p->stock_24h > 0 ? 1 : 0))) ?? 0;
 
-        return [['none', 'Sobre pedido'], ['low', 'Llega mañana'], ['ok', 'Entrega inmediata']][$level];
+        return [['none', 'Sobre pedido'], ['low', 'Disponible en 24 horas'], ['ok', 'Entrega inmediata']][$level];
     }
 
     public function errors(): array

@@ -12,7 +12,7 @@ import {
 import { Head, Link, useForm } from '@inertiajs/vue3';
 import { useDebounceFn } from '@vueuse/core';
 import { computed, onMounted, reactive, ref, watch } from 'vue';
-import { toast } from 'vue-sonner';
+import { notify } from '@/portal/notify';
 import AlertError from '@/components/AlertError.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -143,12 +143,12 @@ async function importLink() {
     try {
         url = new URL(link.value.trim(), location.origin);
     } catch {
-        toast.error('Pega el enlace completo de Arma tu PC.');
+        notify.error('Pega el enlace completo de Arma tu PC.');
         return;
     }
     const b = (url.searchParams.get('b') ?? '').split('.').filter(Boolean);
     if (!b.length) {
-        toast.error('Ese enlace no trae piezas (debe tener «?b=»).');
+        notify.error('Ese enlace no trae piezas (debe tener «?b=»).');
         return;
     }
     const res = await http<Check>(
@@ -156,14 +156,14 @@ async function importLink() {
         `/admin/builds/check?${new URLSearchParams(b.map((id, i) => [`parts[${i}]`, id]))}`,
     );
     if (!res.ok) {
-        toast.error(firstError(res.data));
+        notify.error(firstError(res.data));
         return;
     }
     Object.keys(chosen).forEach((s) => (chosen[s] = res.data.parts[s] ?? null));
     if (!form.name && url.searchParams.get('n'))
         form.name = url.searchParams.get('n')!.slice(0, 80);
     link.value = '';
-    toast.success(`${Object.keys(res.data.parts).length} piezas importadas.`);
+    notify.success(`${Object.keys(res.data.parts).length} piezas importadas.`);
 }
 
 function pickImage(e: Event) {
@@ -184,9 +184,9 @@ function save() {
         {
             forceFormData: true,
             preserveScroll: true,
-            onSuccess: () => toast.success('Equipo guardado.'),
+            onSuccess: () => notify.success('Equipo guardado.'),
             onError: (e) =>
-                toast.error(Object.values(e)[0] ?? 'Revisa los datos.'),
+                notify.error(Object.values(e)[0] ?? 'Revisa los datos.'),
         },
     );
 }

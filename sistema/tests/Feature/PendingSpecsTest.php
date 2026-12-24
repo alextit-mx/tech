@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Build;
 use App\Models\Category;
 use App\Models\Product;
+use App\Models\Setting;
 use App\Models\User;
 use App\Support\Hardware\SpecExtractor;
 use App\Support\PendingSpecs;
@@ -16,6 +17,18 @@ use Tests\TestCase;
 class PendingSpecsTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_last_icecat_run_is_visible_to_staff(): void
+    {
+        Setting::create(['key' => 'icecat_last_run', 'value' => json_encode([
+            'date' => now()->subMinutes(12)->toIso8601String(), 'processed' => 25, 'found' => 4, 'fields' => 8, 'photos' => 9,
+        ])]);
+        $this->actingAs(User::factory()->create(['role' => 'seller']))->get(route('admin.specs.pending'))
+            ->assertOk()->assertInertia(fn (Assert $p) => $p
+            ->where('icecatLastRun.processed', 25)->where('icecatLastRun.found', 4)
+            ->where('icecatLastRun.fields', 8)->where('icecatLastRun.photos', 9)
+            ->where('icecatLastRun.ago', 'hace 12 minutos'));
+    }
 
     private function product(string $slot = 'case', array $attributes = []): Product
     {
@@ -100,6 +113,7 @@ class PendingSpecsTest extends TestCase
         $this->actingAs(User::factory()->create());
         Gate::define('edit-products', fn () => false);
         $this->get(route('admin.specs.pending'))->assertForbidden();
+        $this->get(route('admin.specs.coverage'))->assertForbidden();
         $this->patchJson(route('admin.specs.update', $product), ['specs' => ['includes_psu' => false]])->assertForbidden();
         $this->postJson(route('admin.specs.review'))->assertForbidden();
     }

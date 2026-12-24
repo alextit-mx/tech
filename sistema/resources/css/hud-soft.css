@@ -1,0 +1,268 @@
+/* Piloto acotado: no alcanza el hero, el armador ni el portal. */
+body:not(.builder-page) {
+    .site-header {
+        background: var(--hud-surface-glass);
+        backdrop-filter: none;
+        box-shadow: var(--hud-elevation-1);
+    }
+    .site-header::before {
+        animation: none;
+        opacity: 0;
+    }
+    .site-header::after {
+        height: 1px;
+        box-shadow: 0 0 16px var(--hud-glow-strong);
+    }
+    .site-nav a:not(.nav-search) {
+        display: flex;
+    }
+    .site-nav a {
+        align-items: center;
+        min-height: 44px;
+        border-radius: var(--hud-radius-sm);
+        transition: background-color var(--hud-duration-fast) var(--hud-ease);
+    }
+    .site-nav a:is(:hover, [aria-current='page']) {
+        background: var(--hud-glow-soft);
+    }
+    .site-nav a::after {
+        border-radius: var(--hud-radius-pill);
+        transform: scaleX(0);
+        transition: transform var(--hud-duration-normal) var(--hud-ease);
+    }
+    .site-nav a:hover::after {
+        transform: scaleX(0.45);
+    }
+    .site-nav a[aria-current='page']::after {
+        transform: scaleX(1);
+    }
+    .header-search input,
+    .header-search input:focus {
+        width: 190px;
+        clip-path: none;
+        border-radius: var(--hud-radius-pill);
+        background: var(--hud-surface-well);
+        transition: box-shadow var(--hud-duration-fast) var(--hud-ease);
+    }
+    .header-search input::placeholder,
+    .header-search > .mask {
+        color: var(--steel);
+    }
+    .header-search input:focus-visible {
+        outline: 2px solid var(--paper);
+        outline-offset: 3px;
+        box-shadow: var(--hud-focus-glow);
+    }
+    .cart-link,
+    .nav-toggle,
+    .cart-link::before,
+    .nav-toggle::before,
+    .site-header .header-tools .btn-whats {
+        clip-path: none;
+        border-radius: var(--hud-radius-md);
+    }
+    .cart-count {
+        border-radius: var(--hud-radius-pill);
+        color: var(--paper);
+        background: var(--hud-action);
+    }
+    .site-header .header-tools .btn-whats {
+        background: var(--hud-action);
+        box-shadow: var(--hud-elevation-1);
+    }
+    :is(.storefront, .shop) {
+        --hud-red: var(--red);
+        --hud-glow: var(--hud-glow-soft);
+    }
+    :is(.storefront, .shop) .hud-soft-card,
+    .storefront
+        :is(.dept, .support-panel, .lab-cta, .location-panel, .store-trust) {
+        clip-path: none;
+        border-radius: var(--hud-radius-lg);
+        backdrop-filter: none;
+        border: 1px solid transparent;
+        background:
+            var(--hud-surface-glass) padding-box,
+            var(--hud-light-border) border-box;
+        box-shadow: var(--hud-elevation-1);
+    }
+    :is(.storefront, .shop) .hud-soft-card {
+        overflow: hidden;
+        transition: transform var(--hud-duration-normal) var(--hud-ease);
+    }
+    :is(.storefront, .shop) .hud-soft-card::before,
+    .storefront
+        :is(
+            .dept,
+            .support-panel,
+            .lab-cta,
+            .location-panel,
+            .store-trust
+        )::before {
+        content: none;
+    }
+    :is(.storefront, .shop) :is(.p-card, .b-card)::after,
+    .storefront .dept::after {
+        height: 1px;
+        left: 18px;
+        right: 18px;
+        bottom: 0;
+        border-radius: var(--hud-radius-pill);
+        opacity: 0.55;
+        background: var(--red);
+        box-shadow: 0 0 14px var(--hud-glow-strong);
+    }
+    :is(.storefront, .shop)
+        .hud-soft-card
+        :is(.p-media, .b-media, .gamer-card-media),
+    .storefront .dept-photo {
+        position: relative;
+        isolation: isolate;
+        overflow: hidden;
+        clip-path: none;
+        border-radius: var(--hud-radius-md);
+        background: var(--hud-well);
+        box-shadow:
+            inset 0 1px var(--line),
+            inset 0 -1px var(--hud-glow-strong);
+    }
+    :is(.storefront, .shop) .hud-soft-card .showcase:not(.is-pending),
+    .storefront .dept-photo {
+        background: var(--hud-product-well);
+    }
+    :is(.storefront, .shop) .hud-soft-card .showcase::before,
+    .storefront .dept-photo::before {
+        opacity: 1;
+        background: radial-gradient(
+            ellipse at 50% 90%,
+            var(--hud-glow-soft),
+            transparent 65%
+        );
+    }
+    :is(.storefront, .shop) .hud-soft-card .showcase img,
+    .storefront .dept-photo img {
+        mix-blend-mode: multiply;
+    }
+    :is(.storefront, .shop) .hud-soft-card :is(.p-price, .gamer-card-price) {
+        color: var(--paper);
+        letter-spacing: -0.025em;
+        text-shadow: 0 2px 20px var(--hud-glow-soft);
+    }
+    :is(.storefront, .shop) .hud-soft-card h3 a {
+        display: block;
+        min-height: 44px;
+    }
+    :is(.storefront, .shop) .hud-soft-card .stock {
+        align-self: start;
+        padding: 6px 10px;
+        border-radius: var(--hud-radius-pill);
+        color: var(--steel);
+        background: var(--hud-surface-well);
+        box-shadow: inset 0 0 0 1px var(--line-strong);
+    }
+    :is(.storefront, .shop) .hud-soft-card .stock[data-level='ok'] {
+        color: var(--ok);
+    }
+    :is(.storefront, .shop) .hud-soft-card .stock[data-level='low'] {
+        color: var(--warn);
+    }
+    :is(.storefront, .shop) .hud-soft-card :is(.p-badge, .b-media .silk) {
+        border-radius: var(--hud-radius-pill);
+        background: var(--hud-surface);
+    }
+    :is(.storefront, .shop) .hud-soft-card .btn,
+    .storefront :is(.support-panel, .lab-cta, .location-panel) .btn,
+    .storefront :is(.rail-arrow, .carousel-pause) {
+        min-height: 44px;
+        clip-path: none;
+        border-radius: var(--hud-radius-pill);
+        transition: transform var(--hud-duration-fast) var(--hud-ease);
+    }
+    :is(.storefront, .shop) .hud-soft-card .btn-primary,
+    .storefront :is(.lab-cta, .location-panel) .btn-primary {
+        color: var(--paper);
+        background: var(--hud-action);
+        box-shadow:
+            inset 0 1px var(--hud-edge-light),
+            0 8px 24px -8px var(--hud-glow-strong);
+    }
+    .storefront :is(.rail-arrow, .carousel-pause) {
+        background: var(--hud-surface);
+    }
+    .storefront .rail-all {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+    }
+    .storefront .p-rail {
+        padding-top: 6px;
+        padding-bottom: 24px;
+    }
+    .storefront :is(.lab-cta, .location-panel) {
+        background:
+            radial-gradient(
+                    ellipse at 0 100%,
+                    var(--hud-glow-soft),
+                    transparent 65%
+                )
+                padding-box,
+            var(--hud-surface-glass) padding-box,
+            var(--hud-light-border) border-box;
+    }
+    .storefront .store-trust > div:first-child {
+        border-left-color: var(--red);
+        border-radius: var(--hud-radius-sm);
+    }
+    .storefront :is(.eyebrow, .support-panel > .ic, .dept-count > span) {
+        color: var(--hud-accent-ink);
+    }
+    :is(.site-header, .storefront) :is(a, button, input):focus-visible,
+    :is(.storefront, .shop) .hud-soft-card:focus-within {
+        outline: 2px solid var(--paper);
+        outline-offset: 3px;
+    }
+    :is(.storefront, .shop) .hud-soft-card:focus-within,
+    .storefront .dept:focus-visible {
+        box-shadow: var(--hud-elevation-2), var(--hud-focus-glow);
+    }
+}
+@media (hover: hover) and (pointer: fine) {
+    body:not(.builder-page) {
+        :is(.storefront, .shop) .hud-soft-card:hover,
+        .storefront .dept:hover {
+            background:
+                var(--hud-surface-glass) padding-box,
+                var(--hud-light-border) border-box;
+            box-shadow: var(--hud-elevation-2);
+            transform: translateY(var(--hud-lift));
+        }
+        .storefront .dept {
+            transition: transform var(--hud-duration-normal) var(--hud-ease);
+        }
+        :is(.storefront, .shop) .hud-soft-card .btn:hover,
+        .storefront :is(.support-panel, .lab-cta, .location-panel) .btn:hover {
+            box-shadow:
+                inset 0 0 0 1px var(--hud-edge-light),
+                var(--hud-focus-glow);
+        }
+    }
+}
+@media (max-width: 1200px) {
+    body:not(.builder-page) .site-nav {
+        gap: 4px;
+        padding: 12px;
+        border: 1px solid var(--line-strong);
+        border-radius: var(--hud-radius-lg);
+        background: var(--hud-surface-well);
+        box-shadow: var(--hud-elevation-1);
+        max-height: calc(100dvh - 100px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+    body:not(.builder-page) .site-nav a {
+        padding-inline: 14px;
+    }
+    body:not(.builder-page) .site-nav a::after {
+        left: 14px;
+    }
+}

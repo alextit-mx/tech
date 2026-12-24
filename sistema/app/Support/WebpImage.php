@@ -42,6 +42,7 @@ class WebpImage
         imagedestroy($out);
         $path = trim($dir, '/').'/'.Str::uuid().'.'.$ext;
         Storage::disk('uploads')->put($path, $bytes);
+        ImageVariants::generate($path);
 
         return $path;
     }

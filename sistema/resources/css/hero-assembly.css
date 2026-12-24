@@ -1,0 +1,145 @@
+/* Panel de armado: espacio reservado aun cuando las piezas todavía no entran. */
+body:not(.builder-page) .hero .assembly {
+    width: min(100%, 540px);
+    height: 176px;
+    padding: 12px 16px;
+    margin-top: 24px;
+    margin-bottom: 0;
+    font: 500 14px/1.4 var(--display);
+    color: var(--steel);
+    background: linear-gradient(
+        110deg,
+        color-mix(in srgb, var(--red) 7%, #0c0b10),
+        rgba(12, 11, 16, 0.9)
+    );
+    border-left: 2px solid var(--red);
+    clip-path: polygon(
+        0 0,
+        calc(100% - 12px) 0,
+        100% 12px,
+        100% 100%,
+        12px 100%,
+        0 calc(100% - 12px)
+    );
+    backdrop-filter: blur(12px);
+}
+body:not(.builder-page) .hero .assembly .row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 29px;
+    opacity: 1;
+}
+body:not(.builder-page) .hero .assembly .label {
+    flex: 1;
+    min-width: 0;
+    white-space: nowrap;
+}
+.assembly .ic,
+.assembly .mask {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+}
+.assembly-piece > .ic {
+    color: var(--red-hot);
+}
+.assembly-state {
+    display: grid;
+    text-align: right;
+}
+.assembly-state > span {
+    grid-area: 1 / 1;
+    white-space: nowrap;
+}
+.assembly-pending {
+    visibility: hidden;
+    color: var(--steel);
+}
+.assembly-state .ok {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+body:not(.builder-page) .hero .assembly .ok {
+    color: var(--paper);
+}
+.assembly .ok .ic {
+    color: var(--red-hot);
+    filter: drop-shadow(0 0 5px var(--red));
+}
+.assembly-piece.is-installing .assembly-pending {
+    visibility: visible;
+}
+.assembly-piece.is-installing .ok {
+    visibility: hidden;
+}
+.assembly-piece.is-ready > .ic {
+    filter: drop-shadow(0 0 5px var(--red));
+}
+.assembly-scan {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0;
+    transform-origin: left;
+    border-right: 2px solid var(--red-hot);
+    background: linear-gradient(
+        90deg,
+        transparent,
+        color-mix(in srgb, var(--red) 22%, transparent)
+    );
+}
+.hero-slide[data-mode='rgb'] .assembly-scan {
+    background: linear-gradient(
+        90deg,
+        transparent,
+        color-mix(in srgb, var(--red-hot) 25%, transparent),
+        color-mix(in srgb, var(--red) 35%, transparent)
+    );
+}
+.hero-slide[data-mode='frost'] .assembly-scan {
+    transform-origin: right;
+}
+.hero-slide[data-mode='amber'] .assembly-scan {
+    border-right-style: dashed;
+}
+body:not(.builder-page) .hero .assembly .assembly-final {
+    margin-top: 6px;
+    padding-top: 6px;
+    border-top: 1px solid color-mix(in srgb, var(--red) 35%, transparent);
+    color: var(--paper);
+}
+body:not(.builder-page) .hero .assembly .bar {
+    flex: 0 1 160px;
+    height: 4px;
+}
+body:not(.builder-page) .hero .assembly .bar i {
+    width: 100%;
+    background: var(--red);
+    box-shadow: 0 0 12px var(--red);
+}
+.assembly .pct {
+    min-width: 5ch;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+}
+.assembly.is-complete .assembly-final {
+    text-shadow: 0 0 10px color-mix(in srgb, var(--red) 65%, transparent);
+}
+@media (max-width: 640px) {
+    body:not(.builder-page) .hero .assembly {
+        padding-inline: 10px;
+        font-size: 12px;
+        margin-top: 20px;
+    }
+    body:not(.builder-page) .hero .assembly .bar {
+        flex-basis: 90px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .assembly-scan {
+        display: none;
+    }
+}

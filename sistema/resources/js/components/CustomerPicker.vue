@@ -1,18 +1,67 @@
 <script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { usePage } from '@inertiajs/vue3';
+import {
+    LoaderCircle,
+    Pencil,
+    Repeat2,
+    Search,
+    UserPlus,
+    UserRound,
+} from '@lucide/vue';
+import { useModal, useModalRoute } from '@/composables/useModal';
+import type { ModalOptions } from '@/composables/useModal';
+import { modalData } from '@/composables/useModalForm';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { lookup } from '@/routes/admin/customers';
-import CustomerDialog from '@/components/CustomerDialog.vue';
+import { lookup, show } from '@/routes/admin/customers';
+import CustomerForm from '@/components/CustomerForm.vue';
 import { customerAddress } from '@/lib/customers';
-import type { PickedCustomer } from '@/lib/customers';
+import type { PickedCustomer, SatCatalogs } from '@/lib/customers';
 export type { PickedCustomer } from '@/lib/customers';
 
 const model = defineModel<PickedCustomer | null>({ required: true });
-defineProps<{ error?: string }>();
+const props = defineProps<{
+    error?: string;
+    sat?: SatCatalogs;
+    editable?: boolean;
+    /** Cliente de mostrador para volver con un toque (p. ej. "Público en general"). */
+    fallback?: PickedCustomer;
+    /** "bar": una sola fila compacta (punto de venta). */
+    layout?: 'card' | 'bar';
+}>();
+
+const uid = `customer-${Math.random().toString(36).slice(2, 8)}`;
 const query = ref('');
 const results = ref<PickedCustomer[]>([]);
-const creating = ref(false);
+const changing = ref(false);
+const focused = ref(false);
+const active = ref(0);
+const input = ref<InstanceType<typeof Input>>();
+const page = usePage<{ sat: SatCatalogs }>();
+const { open } = useModal();
+
+function customerModal(id?: number): ModalOptions {
+    return {
+        title: id ? 'Editar cliente' : 'Nuevo cliente',
+        size: 'large',
+        component: CustomerForm,
+        query: { cliente: id ?? 'nuevo' },
+        props: { initialName: query.value, sat: props.sat ?? page.props.sat },
+        load: id
+            ? async () => ({ customer: await modalData(show.url(id)) })
+            : undefined,
+        onSaved: choose,
+    };
+}
+useModalRoute((query) => {
+    const value = query.get('cliente');
+    if (value === 'nuevo') return customerModal();
+    const id = Number(value);
+    if (props.editable && Number.isInteger(id) && id > 0)
+        return customerModal(id);
+});
+
 const searchError = ref('');
 const loading = ref(false);
 let timer: number | undefined;
@@ -22,20 +71,63 @@ onBeforeUnmount(() => {
     controller?.abort();
 });
 
+const searching = computed(() => !model.value || changing.value);
+const isFallback = computed(
+    () => !!props.fallback && model.value?.id === props.fallback.id,
+);
+const term = computed(() => query.value.trim());
+
+type Option = { type: 'customer'; customer: PickedCustomer } | { type: 'new' };
+const options = computed<Option[]>(() => {
+    const list: Option[] = [];
+    if (props.fallback && !term.value && model.value?.id !== props.fallback.id)
+        list.push({ type: 'customer', customer: props.fallback });
+    for (const customer of results.value)
+        list.push({ type: 'customer', customer });
+    if (term.value.length >= 2 && !loading.value) list.push({ type: 'new' });
+    return list;
+});
+const expanded = computed(() => focused.value && options.value.length > 0);
+
+function title(customer: PickedCustomer) {
+    return customer.company || customer.legal_name || customer.name;
+}
+function details(customer: PickedCustomer) {
+    return [
+        title(customer) !== customer.name ? customer.name : '',
+        customer.phone,
+        customer.rfc,
+    ]
+        .filter(Boolean)
+        .join(' · ');
+}
+function initials(customer: PickedCustomer) {
+    return (
+        title(customer)
+            .split(/\s+/)
+            .filter((word) => /[\p{L}\d]/u.test(word))
+            .slice(0, 2)
+            .map((word) => word[0])
+            .join('')
+            .toUpperCase() || '?'
+    );
+}
+
 function search() {
     window.clearTimeout(timer);
     controller?.abort();
     results.value = [];
     searchError.value = '';
     loading.value = false;
-    if (query.value.trim().length < 2) return;
+    active.value = 0;
+    if (term.value.length < 2) return;
+    loading.value = true;
     timer = window.setTimeout(async () => {
         controller = new AbortController();
         const request = controller;
-        loading.value = true;
         try {
             const response = await fetch(
-                lookup.url({ query: { q: query.value } }),
+                lookup.url({ query: { q: term.value } }),
                 {
                     headers: { Accept: 'application/json' },
                     signal: request.signal,
@@ -44,14 +136,14 @@ function search() {
             if (!response.ok) throw new Error();
             results.value = await response.json();
             if (!results.value.length)
-                searchError.value = 'No se encontraron clientes.';
+                searchError.value = 'Sin coincidencias: puedes registrarlo.';
         } catch {
             if (!request.signal.aborted)
                 searchError.value = 'No se pudo buscar. Intenta de nuevo.';
         } finally {
             if (!request.signal.aborted) loading.value = false;
         }
-    }, 220);
+    }, 160);
 }
 function choose(customer: PickedCustomer) {
     controller?.abort();
@@ -60,111 +152,228 @@ function choose(customer: PickedCustomer) {
     results.value = [];
     query.value = '';
     searchError.value = '';
+    loading.value = false;
+    changing.value = false;
+}
+function pick(option: Option, event?: Event) {
+    if (option.type === 'new') open(customerModal(), event);
+    else choose(option.customer);
+}
+async function startChange() {
+    changing.value = true;
+    await nextTick();
+    (input.value?.$el as HTMLInputElement | undefined)?.focus();
+}
+function cancelChange() {
+    changing.value = false;
+    query.value = '';
+    results.value = [];
+    searchError.value = '';
+}
+function keydown(event: KeyboardEvent) {
+    const count = options.value.length;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        if (!count) return;
+        event.preventDefault();
+        active.value =
+            (active.value + (event.key === 'ArrowDown' ? 1 : -1) + count) %
+            count;
+    } else if (event.key === 'Enter') {
+        const option = options.value[active.value];
+        if (!option) return;
+        event.preventDefault();
+        pick(option);
+    } else if (event.key === 'Escape') {
+        if (query.value) {
+            event.stopPropagation();
+            query.value = '';
+            search();
+        } else if (model.value && changing.value) {
+            event.stopPropagation();
+            cancelChange();
+        }
+    }
 }
 </script>
 
 <template>
-    <div class="space-y-2">
-        <div v-if="model" class="space-y-2 rounded-md border p-3">
-            <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                    <p class="font-semibold">
-                        {{ model.company || model.legal_name || model.name }}
-                    </p>
-                    <p class="text-sm text-muted-foreground">
-                        {{ model.name
-                        }}{{ model.phone ? ` · ${model.phone}` : '' }}
+    <div class="portal-customer" :data-layout="layout ?? 'card'">
+        <template v-if="!searching && model">
+            <div class="portal-customer-current">
+                <span
+                    class="portal-customer-avatar"
+                    :data-fallback="isFallback || undefined"
+                    aria-hidden="true"
+                    ><UserRound v-if="isFallback" class="size-5" /><template
+                        v-else
+                        >{{ initials(model) }}</template
+                    ></span
+                >
+                <div class="portal-customer-info">
+                    <p class="portal-customer-name">{{ title(model) }}</p>
+                    <p class="portal-customer-meta">
+                        {{
+                            details(model) ||
+                            (isFallback
+                                ? 'Venta de mostrador'
+                                : 'Sin datos de contacto')
+                        }}
                     </p>
                 </div>
-                <Button
-                    variant="ghost"
-                    type="button"
-                    size="sm"
-                    @click="model = null"
-                    >Cambiar</Button
-                >
+                <div class="portal-customer-actions">
+                    <Button
+                        v-if="editable && !isFallback"
+                        variant="outline"
+                        type="button"
+                        @click="open(customerModal(model.id), $event)"
+                        ><Pencil class="size-4" aria-hidden="true" />Editar
+                        cliente</Button
+                    >
+                    <Button variant="outline" type="button" @click="startChange"
+                        ><Repeat2
+                            class="size-4"
+                            aria-hidden="true"
+                        />Cambiar</Button
+                    >
+                </div>
             </div>
             <dl
-                v-if="model.kind === 'registrado'"
-                class="space-y-1 border-t pt-2 text-sm"
+                v-if="model.kind === 'registrado' && layout !== 'bar'"
+                class="portal-customer-fiscal"
             >
                 <div>
-                    <dt class="inline text-muted-foreground">RFC:</dt>
-                    <dd class="inline">{{ model.rfc }}</dd>
+                    <dt>RFC</dt>
+                    <dd>{{ model.rfc }}</dd>
                 </div>
                 <div>
-                    <dt class="inline text-muted-foreground">Razón social:</dt>
-                    <dd class="inline">{{ model.legal_name }}</dd>
+                    <dt>Razón social</dt>
+                    <dd>{{ model.legal_name }}</dd>
                 </div>
                 <div>
-                    <dt class="inline text-muted-foreground">Dirección:</dt>
-                    <dd class="inline">
+                    <dt>Dirección</dt>
+                    <dd>
                         {{
                             customerAddress(model) || 'Sin dirección registrada'
                         }}
                     </dd>
                 </div>
             </dl>
-        </div>
-        <template v-else>
-            <div class="relative">
-                <Input
-                    v-model="query"
-                    aria-label="Buscar cliente por empresa, nombre, RFC o WhatsApp"
-                    placeholder="Empresa, nombre, RFC o WhatsApp"
-                    @input="search"
+        </template>
+        <div v-else class="portal-customer-search">
+            <div class="portal-customer-field">
+                <Search
+                    class="portal-customer-field-icon size-4"
+                    aria-hidden="true"
                 />
-                <ul
-                    v-if="results.length"
-                    class="absolute z-10 mt-1 max-h-80 w-full overflow-y-auto rounded-md border bg-background shadow"
-                >
-                    <li v-for="customer in results" :key="customer.id">
-                        <Button
-                            variant="ghost"
-                            type="button"
-                            class="h-auto min-h-12 w-full flex-col items-start px-3 py-2 text-left whitespace-normal"
-                            @click="choose(customer)"
+                <Input
+                    ref="input"
+                    v-model="query"
+                    role="combobox"
+                    autocomplete="off"
+                    spellcheck="false"
+                    :aria-expanded="expanded"
+                    :aria-controls="`${uid}-list`"
+                    :aria-activedescendant="
+                        expanded ? `${uid}-option-${active}` : undefined
+                    "
+                    aria-label="Buscar cliente por empresa, nombre, RFC o WhatsApp"
+                    placeholder="Buscar cliente: nombre, empresa, RFC o WhatsApp"
+                    @input="search"
+                    @focus="focused = true"
+                    @blur="focused = false"
+                    @keydown="keydown"
+                />
+                <LoaderCircle
+                    v-if="loading"
+                    class="portal-customer-field-spinner size-4"
+                    aria-hidden="true"
+                />
+                <Transition name="portal-dropdown">
+                    <ul
+                        v-if="expanded"
+                        :id="`${uid}-list`"
+                        role="listbox"
+                        aria-label="Clientes"
+                        class="portal-customer-results"
+                        @pointerdown.prevent
+                    >
+                        <li
+                            v-for="(option, index) in options"
+                            :id="`${uid}-option-${index}`"
+                            :key="
+                                option.type === 'new'
+                                    ? 'new'
+                                    : option.customer.id
+                            "
+                            role="option"
+                            :aria-selected="active === index"
+                            :data-active="active === index || undefined"
+                            :data-new="option.type === 'new' || undefined"
+                            @pointerenter="active = index"
+                            @click="pick(option, $event)"
                         >
-                            <span class="font-semibold">{{
-                                customer.company ||
-                                customer.legal_name ||
-                                customer.name
-                            }}</span>
-                            <span class="text-xs text-muted-foreground"
-                                >{{ customer.name }} ·
-                                {{ customer.rfc || customer.phone }}</span
-                            >
-                        </Button>
-                    </li>
-                </ul>
+                            <template v-if="option.type === 'customer'">
+                                <span
+                                    class="portal-customer-avatar"
+                                    aria-hidden="true"
+                                    ><UserRound
+                                        v-if="
+                                            option.customer.id === fallback?.id
+                                        "
+                                        class="size-4"
+                                    /><template v-else>{{
+                                        initials(option.customer)
+                                    }}</template></span
+                                >
+                                <span class="min-w-0">
+                                    <span class="portal-customer-name">{{
+                                        title(option.customer)
+                                    }}</span>
+                                    <span class="portal-customer-meta">{{
+                                        details(option.customer) ||
+                                        (option.customer.id === fallback?.id
+                                            ? 'Venta de mostrador'
+                                            : '')
+                                    }}</span>
+                                </span>
+                            </template>
+                            <template v-else>
+                                <span
+                                    class="portal-customer-avatar"
+                                    aria-hidden="true"
+                                    ><UserPlus class="size-4"
+                                /></span>
+                                <span class="portal-customer-name"
+                                    >Registrar «{{ term }}» como cliente
+                                    nuevo</span
+                                >
+                            </template>
+                        </li>
+                    </ul>
+                </Transition>
             </div>
-            <p
-                v-if="loading"
-                role="status"
-                class="text-sm text-muted-foreground"
-            >
-                Buscando…
-            </p>
-            <p
-                v-else-if="searchError"
-                role="status"
-                class="text-sm text-muted-foreground"
-            >
-                {{ searchError }}
-            </p>
             <Button
+                variant="outline"
+                type="button"
+                @click="open(customerModal(), $event)"
+                ><UserPlus class="size-4" aria-hidden="true" />Nuevo
+                cliente</Button
+            >
+            <Button
+                v-if="model && changing"
                 variant="ghost"
                 type="button"
-                size="sm"
-                @click="creating = true"
-                >+ Nuevo cliente</Button
+                @click="cancelChange"
+                >Cancelar</Button
             >
-        </template>
-        <CustomerDialog
-            v-model="creating"
-            :initial-name="query"
-            @saved="choose"
-        />
+        </div>
+        <p
+            v-if="searching && searchError && !loading"
+            role="status"
+            class="portal-customer-status"
+        >
+            {{ searchError }}
+        </p>
         <p v-if="error" role="alert" class="text-sm text-destructive">
             {{ error }}
         </p>

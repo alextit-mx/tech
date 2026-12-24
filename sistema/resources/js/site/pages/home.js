@@ -2,7 +2,7 @@ import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 import Lenis from "lenis";
 import { createAutoplay } from "../carousel.js";
-import { mountEmblem } from "../emblem.js";
+import { ASSEMBLY_DURATION, createHeroAssembly } from "../hero-assembly.js";
 import { currentMode, onModeChange, setMode } from "../theme.js";
 
 gsap.registerPlugin(ScrollTrigger);
@@ -18,20 +18,33 @@ if (!reduced) {
 }
 
 let emblem = null;
-mountEmblem({ canvas: document.getElementById("scene"), src: "/img/ats-emblema.png", scatterTrigger: "#que-hacemos", reduced, mobile }).then((api) => {
-    emblem = api ?? null;
-    emblem?.setPalette(currentMode());
-});
+/* Cede el primer pintado; las imágenes lentas y la actividad del navegador no retrasan el fondo. */
+const loadEmblem = () => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const start = async () => {
+        try {
+            const { mountEmblem } = await import('../emblem.js');
+            emblem = await mountEmblem({ canvas: document.getElementById('scene'), src: '/img/ats-emblema.png', scatterTrigger: '#que-hacemos', reduced, mobile });
+            emblem?.setPalette(currentMode());
+        } catch {
+            document.documentElement.classList.add('no-webgl');
+        }
+    };
+    void start();
+}));
+loadEmblem();
 
 /* ---------------- Hero con modos ---------------- */
 const hero = document.querySelector(".hero");
 const slides = [...document.querySelectorAll(".hero-slide")];
 const tabs = [...document.querySelectorAll(".hero-mode")];
 let index = 0;
+let assembly = null;
+hero.dataset.autoplayInterval = String(ASSEMBLY_DURATION);
 const autoplay = createAutoplay(hero, () => show((index + 1) % slides.length), {
     progress: () => tabs[index].querySelector('.bar'),
     button: document.querySelector('[data-hero-pause]'),
     started: false,
+    onStateChange: (playing, reduced) => assembly?.sync(playing, reduced),
 });
 
 /* Solo la diapositiva visible ocupa el título principal del documento. */
@@ -46,7 +59,6 @@ function titleLevel(slide, active) {
 }
 
 const parts = (slide) => ({
-    rows: slide.querySelectorAll(".post .row"),
     lines: slide.querySelectorAll(".line span"),
     rest: slide.querySelectorAll(".lede, .actions"),
 });
@@ -65,77 +77,37 @@ tabs.forEach((tab, i) => {
     tab.tabIndex = i === index ? 0 : -1;
 });
 
-/* Arranque con la secuencia BIOS (la página en construcción iba en 72 %; aquí llega a 100 %). */
-const first = parts(slides[index]);
-const bar = slides[index].querySelector(".post .bar i");
-const pct = slides[index].querySelector(".pct");
-const progress = { value: 0 };
-const intro = gsap.timeline({ defaults: { ease: "power3.out" }, onComplete: run })
-    .to(first.rows, { opacity: 1, y: 0, duration: 0.45, stagger: reduced ? 0 : 0.24 }, reduced ? 0 : 0.4);
-if (bar && pct) {
-    intro.to(bar, { width: "100%", duration: reduced ? 0 : 1.5, ease: "power2.inOut" }, reduced ? 0 : 1.3)
-        .to(progress, { value: 100, duration: reduced ? 0 : 1.5, ease: "power2.inOut", onUpdate: () => (pct.textContent = `${Math.round(progress.value)}%`) }, "<");
-}
-intro.to(first.lines, { y: "0%", duration: reduced ? 0 : 1.1, stagger: 0.12, ease: "expo.out" }, reduced ? 0 : bar ? 1.5 : 0.8)
-    .to(first.rest, { opacity: 1, duration: 0.8, stagger: 0.1 }, "-=0.6")
-    .to(".hero-modes, .hero-pause", { opacity: 1, duration: 0.6 }, "-=0.4");
-
-/* Avance automático con la barra de progreso de la pestaña activa. */
-function run() {
-    autoplay.start();
-}
+/* Cada entrada arma sus cuatro piezas; el reloj incluye el resultado durante 2.5 s. */
+assembly = createHeroAssembly(slides[index]);
+gsap.set(parts(slides[index]).lines, { y: 0 });
+gsap.set(parts(slides[index]).rest, { opacity: 1, y: 0 });
+gsap.set('.hero-modes, .hero-pause', { opacity: 1 });
+autoplay.start();
 
 function show(next, { user = false } = {}) {
-    if (next === index) {
-        if (user) setMode(slides[next].dataset.mode, { persist: true });
-        return;
-    }
     const from = slides[index];
     const to = slides[next];
+    assembly.destroy();
+    gsap.killTweensOf([...parts(from).lines, ...parts(from).rest]);
     index = next;
-    autoplay.reset();
+    slides.forEach((slide, i) => {
+        const active = i === next;
+        titleLevel(slide, active);
+        slide.classList.toggle('is-active', active);
+        slide.toggleAttribute('aria-hidden', !active);
+        slide.querySelectorAll('a').forEach(a => active ? a.removeAttribute('tabindex') : (a.tabIndex = -1));
+    });
     tabs.forEach((tab, i) => {
-        tab.setAttribute("aria-selected", String(i === next));
+        tab.setAttribute('aria-selected', String(i === next));
         tab.tabIndex = i === next ? 0 : -1;
     });
-    from.setAttribute("aria-hidden", "true");
-    to.removeAttribute("aria-hidden");
-    from.querySelectorAll("a").forEach((a) => (a.tabIndex = -1));
-    to.querySelectorAll("a").forEach((a) => a.removeAttribute("tabindex"));
-
-    // El sitio entero cambia de modo; solo se guarda si la persona lo eligió.
     setMode(to.dataset.mode, { persist: user });
     emblem?.setPalette(to.dataset.mode);
-
-    const a = parts(from);
     const b = parts(to);
-    const d = reduced ? 0 : 1;
-    gsap.killTweensOf([...a.lines, ...a.rows, ...a.rest, ...b.lines, ...b.rows, ...b.rest]);
-    gsap.timeline()
-        .to(a.lines, { y: "-105%", duration: 0.45 * d, stagger: 0.05 * d, ease: "power3.in" })
-        .to([...a.rows, ...a.rest], { opacity: 0, duration: 0.3 * d }, 0)
-        .add(() => {
-            titleLevel(from, false);
-            titleLevel(to, true);
-            from.classList.remove("is-active");
-            to.classList.add("is-active");
-            gsap.set(b.lines, { y: "105%" });
-            gsap.set([...b.rows, ...b.rest], { opacity: 0, y: 10 });
-            // La barra "Tu próxima PC" del modo ATS se vuelve a llenar cada vez que se entra al modo.
-            const bar = to.querySelector(".post .bar i");
-            const pct = to.querySelector(".pct");
-            if (bar && pct) {
-                const fill = { v: 0 };
-                gsap.set(bar, { width: "0%" });
-                gsap.to(fill, { v: 100, duration: 1.2 * d, delay: 0.3 * d, ease: "power2.inOut", onUpdate: () => {
-                    bar.style.width = `${fill.v}%`;
-                    pct.textContent = `${Math.round(fill.v)}%`;
-                } });
-            }
-        })
-        .to(b.rows, { opacity: 1, y: 0, duration: 0.35 * d, stagger: 0.09 * d })
-        .to(b.lines, { y: "0%", duration: 0.9 * d, stagger: 0.1 * d, ease: "expo.out" }, d ? "-=0.25" : ">")
-        .to(b.rest, { opacity: 1, y: 0, duration: 0.6 * d, stagger: 0.08 * d }, d ? "-=0.6" : ">");
+    gsap.fromTo(b.lines, { y: reduced ? 0 : '105%' }, { y: 0, duration: reduced ? 0 : 0.7, stagger: reduced ? 0 : 0.08, ease: 'expo.out' });
+    gsap.fromTo(b.rest, { opacity: reduced ? 1 : 0, y: 0 }, { opacity: 1, duration: reduced ? 0 : 0.5 });
+    assembly = createHeroAssembly(to);
+    autoplay.reset();
 }
 
 tabs.forEach((tab, i) => {
@@ -153,6 +125,7 @@ tabs.forEach((tab, i) => {
 /* Deslizar en celular. */
 let startX = null;
 hero.addEventListener("pointerdown", (e) => (startX = e.pointerType === "mouse" ? null : e.clientX));
+hero.addEventListener("pointercancel", () => (startX = null));
 hero.addEventListener("pointerup", (e) => {
     if (startX === null) return;
     const dx = e.clientX - startX;

@@ -1,7 +1,7 @@
 /*
  * Encabezado gamer, igual en todas las páginas (también el configurador): logo grande, menú en mayúsculas con
  * barra de luz, controles con esquinas cortadas y una línea roja abajo que recorre un destello (en RGB, arcoíris).
- * El acceso (Entrar o Mi panel) va al final. El vidrio deja ver el contenido al desplazarse.
+ * El vidrio deja ver el contenido al desplazarse.
  */
 .site-header {
     --hshape: polygon(
@@ -122,7 +122,7 @@
     display: none;
 }
 
-/* Herramientas: búsqueda, cotización, WhatsApp y acceso */
+/* Herramientas: búsqueda, cotización, WhatsApp */
 .header-tools {
     display: flex;
     align-items: center;
@@ -171,9 +171,8 @@
     color: var(--red-hot);
 }
 
-/* Cotización, acceso y botón de menú: el fondo cortado va en ::before para que el contador y el foco no se recorten. */
+/* Cotización y botón de menú: el fondo cortado va en ::before para que el contador y el foco no se recorten. */
 .cart-link,
-.account-link,
 .nav-toggle {
     position: relative;
     isolation: isolate;
@@ -195,7 +194,6 @@
     cursor: pointer;
 }
 .cart-link::before,
-.account-link::before,
 .nav-toggle::before {
     content: '';
     position: absolute;
@@ -213,8 +211,7 @@
     background: color-mix(in srgb, var(--red) 18%, var(--ink-2));
     box-shadow: inset 0 0 0 1px var(--red);
 }
-.cart-link .mask,
-.account-link .mask {
+.cart-link .mask {
     width: 19px;
     height: 19px;
 }
@@ -237,30 +234,6 @@
 }
 .cart-count[hidden] {
     display: none;
-}
-
-/* Acceso: contorno rojo; con sesión iniciada, LED verde. */
-.account-link {
-    padding: 0 16px;
-}
-.account-link::before {
-    background: color-mix(in srgb, var(--red) 8%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 75%, transparent);
-}
-.account-link:hover::before {
-    background: var(--red);
-    box-shadow: 0 0 22px color-mix(in srgb, var(--red) 60%, transparent);
-}
-.account-link.is-in::after {
-    content: '';
-    position: absolute;
-    top: 6px;
-    right: 6px;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--ok);
-    box-shadow: 0 0 8px var(--ok);
 }
 
 .site-header .header-tools .btn-whats {
@@ -292,17 +265,6 @@
     }
     .header-search input {
         width: 172px;
-    }
-    .account-link .account-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip: rect(0 0 0 0);
-        white-space: nowrap;
-    }
-    .account-link {
-        padding: 0 12px;
     }
 }
 @media (max-width: 1200px) {
@@ -363,17 +325,6 @@
     }
     .site-header .header-tools .btn-whats {
         display: none;
-    }
-    .account-link {
-        padding: 0 12px;
-    }
-    .account-link .account-label {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        overflow: hidden;
-        clip: rect(0 0 0 0);
-        white-space: nowrap;
     }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -1,5 +1,7 @@
 # Tech Computer · sistema de diseño
 
+R50: para encabezado, tarjetas, secciones bajo el hero y asistente, prevalece la sección «piloto HUD suave» al final de este documento. Es una extensión autorizada de la identidad gamer; las demás áreas conservan sus reglas.
+
 Fuente de verdad para el sitio público y el portal. Identidad de un mostrador gamer de Plaza de la Tecnología: piezas, fichas, folios y trabajo de taller. Se conserva la marca ATS, su arranque BIOS, Chakra Petch, Barlow y las esquinas cortadas.
 
 ## Dirección
@@ -100,3 +102,19 @@ El configurador conserva el HUD de R6 y muestra únicamente las piezas elegidas,
 La cámara entra durante 2.6 s al salir el loader cuando hay piezas. En un armado vacío no se simula un ventilador inexistente. Enfocar y elegir interrumpen la entrada. Las llegadas giran, caen, rebotan y encienden sus LEDs en secuencia, con chispas breves. `prefers-reduced-motion` elimina desplazamientos, giro de final y barridos RGB. En celular se usa el preset ligero. Una ventana real de fps, después del calentamiento, desactiva GTAO, reflejo, DOF, sombras y transmisión si baja de 45 fps. Los números de diagnóstico viven en `data-performance` del canvas y no forman parte del HUD.
 
 `--mode-accent` es la fuente inmediata de color de cada modo; `--red` la interpola para los acentos del sitio. Los botones usan la fuente inmediata junto con su texto claro u oscuro para evitar combinaciones ilegibles durante el cambio de modo. El emblema tiene una paleta ATS fija `#E30613`, independiente del modo de arranque. La navegación entre documentos usa fundidos nativos de 160–240 ms, con alternativa sin animación. Hover, presión y teclado comparten tiempos de 140–180 ms; el foco queda dentro de las figuras recortadas. El acceso conserva el mismo diseño con luz de fondo más contenida.
+
+# Tech Computer · piloto HUD suave (R50)
+
+La identidad existente manda: vidrio oscuro, luz de gabinete, Chakra Petch, Barlow y los modos ATS/RGB/Frost/Amber. El HUD conserva sus indicadores técnicos y la portada conserva su emblema de partículas, póster y slider. No se cambia contenido ni composición del hero.
+
+La luz de un gabinete ATS se convierte en borde y profundidad: superficies casi negras opacas, arista superior iluminada, sombras en capas y pozos de producto con luz del modo. Radios 8/12/18 px para controles, imágenes y paneles; 999 px para chips. Brillo localizado, sin desenfoque de fondo ni animaciones nuevas permanentes. La interacción eleva 3 px en dispositivos con mouse; teclado recibe foco blanco visible y movimiento reducido elimina desplazamientos.
+
+Referencias consultadas en awesome-design-md: NVIDIA (jerarquía técnica, negro y acento concentrado; no se adopta su geometría angular) y PlayStation (tarjetas de 8 px, diálogos de 16 px, chips y controles redondos de al menos 44 px). Sus paletas, fuentes, textos y marcas no se incorporan. Las sombras y degradados son una decisión explícita del dueño para Tech Computer.
+
+Tokens compartidos en `resources/css/tokens.css`; aplicación acotada en `hud-soft.css`, `assistant.css` y `assistant-fab.css`. Se excluyen el armador y el portal. La fase 2 queda sujeta a revisión de las capturas del piloto.
+
+## R52 · hero PC Gamer
+
+Solo `/pc-gamer`: la luz roja del gabinete de la imagen aportada se convierte en el movimiento del hero. Fotografía de borde a borde, texto sobre el negativo oscuro izquierdo y gabinete libre a la derecha; en celular se ve completo arriba del texto. Se conserva literalmente el contenido. La consola pasa debajo, en tres accesos con vidrio oscuro y radios del HUD suave. NVIDIA aporta la jerarquía de producto y PlayStation la imagen protagonista con controles accesibles; se mantienen Chakra Petch/Barlow y los tokens ATS.
+
+Imagen y SVG comparten encuadre y transformación: respiración de ventiladores, destello diagonal, neblina y doce brasas. Zoom lento contenido, sin librerías, canvas ni 3D. Filtros de tono solo sobre la escena para Frost/Amber/RGB; las partes neutras conservan su color. Texto visible desde el primer fotograma, con un breve escaneo de luz. Control de pausa, suspensión fuera de pantalla/pestaña oculta y versión inmóvil con movimiento reducido. La imagen del dueño manda sobre la generación de nuevas referencias de image-to-code; no se sortea otra dirección de taste.

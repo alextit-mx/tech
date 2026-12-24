@@ -103,6 +103,49 @@ class ServiceTest extends TestCase
         $this->assertSame('void', $warranty->fresh()->load('items')->status);
     }
 
+    public function test_warranty_can_be_registered_by_hand_without_a_sale(): void
+    {
+        $seller = $this->seller();
+        $customer = Customer::create(['name' => 'Luis', 'phone' => '5511223344']);
+        $product = Product::factory()->create(['name' => 'Laptop Lenovo IdeaPad 3', 'model' => '82H8', 'warranty_months' => 24]);
+
+        $this->actingAs($seller)->get('/admin/warranties/products?q=IdeaPad')
+            ->assertOk()->assertJsonPath('0.id', $product->id)->assertJsonPath('0.months', 24);
+        $this->get('/admin/warranties/products?q=x')->assertOk()->assertExactJson([]);
+        $this->get('/admin/warranties/create')
+            ->assertInertia(fn (Assert $page) => $page->component('admin/WarrantyForm')->where('items', []));
+
+        $this->post('/admin/warranties', [
+            'customer_id' => $customer->id, 'starts_at' => now()->addDays(2)->toDateString(),
+            'items' => [['description' => 'Laptop', 'months' => 12]],
+        ])->assertSessionHasErrors('starts_at');
+        $this->post('/admin/warranties', ['customer_id' => $customer->id, 'starts_at' => now()->toDateString(), 'items' => []])
+            ->assertSessionHasErrors('items');
+
+        $this->post('/admin/warranties', [
+            'customer_id' => $customer->id,
+            'starts_at' => now()->subMonths(2)->toDateString(),
+            'purchase_reference' => 'Nota 4512',
+            'notes' => 'Se vendió en mostrador antes de abrir caja.',
+            'items' => [
+                ['product_id' => $product->id, 'description' => 'Laptop Lenovo IdeaPad 3', 'serial' => 'PF-1234', 'months' => 24],
+                ['description' => 'Mouse inalámbrico', 'months' => 3],
+            ],
+        ])->assertRedirect('/admin/warranties');
+
+        $warranty = Warranty::with('items')->firstOrFail();
+        $this->assertSame('manual', $warranty->origin);
+        $this->assertSame('Nota 4512', $warranty->purchase_reference);
+        $this->assertSame($product->id, $warranty->items[0]->product_id);
+        $this->assertNull($warranty->items[1]->product_id);
+        $this->assertTrue($warranty->items[0]->isActive());
+
+        $this->get('/admin/warranties?search=4512')->assertInertia(fn (Assert $page) => $page
+            ->has('warranties.data', 1)->where('warranties.data.0.origin', 'manual')->where('origins.manual', 'Alta manual'));
+        $this->post('/garantia', ['folio' => $warranty->folio, 'proof' => 'pf-1234'])->assertOk()->assertSee('Garantía vigente');
+        $this->get("/admin/warranties/{$warranty->id}/pdf")->assertOk();
+    }
+
     public function test_plan_counts_remaining_visits(): void
     {
         $seller = $this->seller();

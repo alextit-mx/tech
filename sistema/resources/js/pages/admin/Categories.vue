@@ -1,9 +1,22 @@
 <script setup lang="ts">
-import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
-import { Head, router, useForm } from '@inertiajs/vue3';
-const props = defineProps<{ categories: any[] }>();
-const slotLabels: Record<string, string> = {
+import { Head } from '@inertiajs/vue3';
+import RecordList from '@/components/portal/RecordList.vue';
+import { useRecordModals } from '@/composables/useRecordModals';
+import { store, update } from '@/routes/admin/categories';
+
+type Category = {
+    id: number;
+    name: string;
+    slug: string;
+    parent_id: number | null;
+    parent: { name: string } | null;
+    builder_slot: string | null;
+    sort: number;
+    is_visible: boolean;
+    description: string | null;
+};
+const props = defineProps<{ categories: Category[] }>();
+const slots: Record<string, string> = {
     cpu: 'Procesador',
     motherboard: 'Tarjeta madre',
     ram: 'Memoria RAM',
@@ -13,88 +26,90 @@ const slotLabels: Record<string, string> = {
     cooler: 'Enfriamiento',
     case: 'Gabinete',
 };
-const form = useForm({
-    name: '',
-    slug: '',
-    parent_id: null as number | null,
-    builder_slot: '' as string,
-    sort: 0,
-    is_visible: true,
-    description: '',
-});
-function update(c: any) {
-    router.patch(
-        `/admin/categories/${c.id}`,
+const { create, edit, view, changed } = useRecordModals({
+    prop: 'categories',
+    rows: () => props.categories,
+    create: store.url(),
+    update: (id) => update.url(id),
+    titles: ['Nueva categoría', 'Editar categoría', 'Detalle de categoría'],
+    saved: 'Guardar categoría',
+    initial: (row) => ({
+        name: row?.name ?? '',
+        slug: row?.slug ?? '',
+        parent_id: row?.parent_id ?? null,
+        builder_slot: row?.builder_slot ?? '',
+        sort: row?.sort ?? 0,
+        is_visible: row?.is_visible ?? true,
+        description: row?.description ?? '',
+    }),
+    fields: (row) => [
+        { name: 'name', label: 'Nombre de la categoría' },
+        { name: 'slug', label: 'Dirección (slug)' },
         {
-            name: c.name,
-            slug: c.slug,
-            parent_id: c.parent_id,
-            builder_slot: c.builder_slot,
-            sort: c.sort,
-            is_visible: c.is_visible,
-            description: c.description,
+            name: 'parent_id',
+            label: 'Categoría principal',
+            type: 'select',
+            options: [
+                { value: null, label: 'Sin categoría principal' },
+                ...props.categories
+                    .filter((category) => category.id !== row?.id)
+                    .map((category) => ({
+                        value: category.id,
+                        label: category.name,
+                    })),
+            ],
         },
-        { preserveScroll: true },
-    );
-}
-function save() {
-    form.post('/admin/categories', { onSuccess: () => form.reset() });
-}
+        {
+            name: 'builder_slot',
+            label: 'Componente del configurador',
+            type: 'select',
+            options: [
+                { value: '', label: 'Sin componente' },
+                ...Object.entries(slots).map(([value, label]) => ({
+                    value,
+                    label,
+                })),
+            ],
+        },
+        { name: 'sort', label: 'Orden', type: 'number' },
+        { name: 'is_visible', label: 'Visible en tienda', type: 'checkbox' },
+        {
+            name: 'description',
+            label: 'Descripción',
+            type: 'textarea',
+            wide: true,
+        },
+    ],
+    details: (row) => ({
+        fields: [
+            { label: 'Nombre', value: row.name },
+            { label: 'Dirección (slug)', value: row.slug },
+            { label: 'Categoría principal', value: row.parent?.name },
+            { label: 'Componente', value: slots[row.builder_slot ?? ''] },
+            { label: 'Orden', value: row.sort },
+            { label: 'Tienda', value: row.is_visible ? 'Visible' : 'Oculta' },
+            { label: 'Descripción', value: row.description },
+        ],
+    }),
+});
 </script>
+
 <template>
     <Head title="Categorías" />
-    <section class="p-6">
-        <h1 class="mb-5 text-3xl font-bold">Categorías</h1>
-        <form class="mb-6 flex flex-wrap gap-2" @submit.prevent="save">
-            <Input
-                aria-label="Nombre"
-                v-model="form.name"
-                required
-                placeholder="Nombre"
-                class="rounded border p-2"
-            /><select
-                aria-label="Categoría principal"
-                v-model="form.parent_id"
-                class="rounded border p-2"
-            >
-                <option :value="null">Categoría principal</option>
-                <option v-for="c in categories" :value="c.id">
-                    {{ c.name }}
-                </option></select
-            ><select
-                aria-label="Componente del configurador"
-                v-model="form.builder_slot"
-                class="rounded border p-2"
-            >
-                <option value="">Sin componente</option>
-                <option v-for="(label, slot) in slotLabels" :value="slot">
-                    {{ label }}
-                </option></select
-            ><Button class="rounded bg-primary px-4 text-primary-foreground">
-                Agregar
-            </Button>
-        </form>
-        <ul class="divide-y rounded border">
-            <li
-                v-for="c in categories"
-                class="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 p-3 sm:flex sm:gap-3"
-            >
-                <Input
-                    aria-label="Nombre de la categoría"
-                    v-model="c.name"
-                    class="rounded border px-2 py-1"
-                />
-                <small class="col-start-1 row-start-2 text-muted-foreground">{{
-                    slotLabels[c.builder_slot] || ''
-                }}</small>
-                <Button
-                    variant="outline"
-                    class="col-start-2 row-span-2 row-start-1 rounded border px-2 py-1"
-                    @click="update(c)"
-                >
-                    Guardar
-                </Button>
-            </li>
-        </ul>
-    </section>
+    <RecordList
+        title="Categorías"
+        add="Nueva categoría"
+        :rows="categories"
+        :columns="['Categoría', 'Componente', 'Tienda']"
+        :changed="changed"
+        @create="create"
+        @edit="edit"
+        @view="view"
+    >
+        <template #cells="{ row }">
+            <td class="font-semibold">{{ row.name }}</td>
+            <td>{{ slots[row.builder_slot ?? ''] ?? '—' }}</td>
+            <td>{{ row.is_visible ? 'Visible' : 'Oculta' }}</td>
+        </template>
+    </RecordList>
 </template>

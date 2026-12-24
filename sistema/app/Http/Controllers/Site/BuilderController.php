@@ -22,11 +22,11 @@ class BuilderController extends Controller
     {
         $slots = Category::whereNotNull('builder_slot')->where('is_visible', true)->pluck('builder_slot', 'id');
 
-        $parts = Product::with('images', 'brand:id,name', 'category:id,builder_slot')->where('is_published', true)->whereIn('category_id', $slots->keys())->get()
+        $parts = Product::with('images', 'brand:id,name', 'category:id,builder_slot')->where('is_published', true)->outletAllowed()->whereIn('category_id', $slots->keys())->get()
             ->map(fn (Product $p) => [...$this->card($p), 'slot' => $slots[$p->category_id], 'specs' => $p->specs ?? [], 'estimated' => $p->compatibilityPart()['estimated']]);
 
         $groups = Category::whereIn('slug', array_keys(self::EXTRAS))->pluck('slug', 'id');
-        $extras = Product::with('images', 'brand:id,name', 'category:id,builder_slot')->where('is_published', true)->whereIn('category_id', $groups->keys())
+        $extras = Product::with('images', 'brand:id,name', 'category:id,builder_slot')->where('is_published', true)->outletAllowed()->whereIn('category_id', $groups->keys())
             ->orderByDesc('is_featured')->orderByDesc('stock')->limit(40)->get()
             ->map(fn (Product $p) => [...$this->card($p), 'group' => self::EXTRAS[$groups[$p->category_id]]]);
 
@@ -62,7 +62,7 @@ class BuilderController extends Controller
         ], ['phone.regex' => 'Escribe tu WhatsApp a 10 dígitos.'], ['name' => 'nombre', 'phone' => 'WhatsApp', 'email' => 'correo']);
 
         // Una pieza por slot, solo productos publicados de categorías del configurador.
-        $parts = Product::with('category:id,builder_slot')->whereIn('id', $data['parts'])->where('is_published', true)->get()
+        $parts = Product::with('category:id,builder_slot')->whereIn('id', $data['parts'])->where('is_published', true)->outletAllowed()->get()
             ->filter(fn (Product $p) => $p->category?->builder_slot)
             ->keyBy(fn (Product $p) => $p->category->builder_slot);
 

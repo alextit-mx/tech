@@ -15,6 +15,13 @@ if (gallery) {
     let index = 0;
 
     const src = () => slides[index].querySelector("img").src;
+    const updateLightbox = () => {
+        const image = slides[index].querySelector('img');
+        big.src = src();
+        big.srcset = image.srcset;
+        big.sizes = '(max-width: 1200px) 100vw, 1200px';
+        big.alt = image.alt;
+    };
     const show = (next) => {
         index = (next + slides.length) % slides.length;
         slides.forEach((slide, i) => {
@@ -26,10 +33,11 @@ if (gallery) {
         const thumb = thumbs[index];
         if (strip && thumb) strip.scrollTo({ left: thumb.offsetLeft - strip.clientWidth / 2 + thumb.clientWidth / 2, behavior: reduced ? "auto" : "smooth" });
         if (counter) counter.textContent = String(index + 1);
-        if (box?.open) big.src = src();
+        if (box?.open) updateLightbox();
 
     };
-    const autoplay = createAutoplay(gallery, () => show(index + 1), { available: () => slides.length > 1 });
+    const autoplay = createAutoplay(gallery, () => show(index + 1), { available: () => slides.length > 1, started: document.readyState === 'complete' });
+    if (document.readyState !== 'complete') window.addEventListener('load', () => autoplay.start(), { once: true });
     const step = (dir) => { show(index + dir); autoplay.reset(); };
 
     gallery.querySelector("[data-gallery-prev]")?.addEventListener("click", (e) => { e.stopPropagation(); step(-1); });
@@ -52,11 +60,10 @@ if (gallery) {
     /* Pantalla completa. */
     if (box && big) {
         const open = () => {
-            big.src = src();
-            big.alt = slides[index].querySelector("img").alt;
+            updateLightbox();
             box.classList.remove("is-zoomed");
             box.showModal();
-            autoplay.block("lightbox", true);
+            autoplay.hold("lightbox", true);
         };
         stage.addEventListener("click", (e) => {
             if (e.target.closest("button:not([data-gallery-open])")) return;
@@ -65,16 +72,16 @@ if (gallery) {
         });
         box.addEventListener("close", () => {
             box.classList.remove("is-zoomed");
-            autoplay.block("lightbox", false);
+            autoplay.hold("lightbox", false);
         });
         box.querySelector("[data-lightbox-close]").addEventListener("click", () => box.close());
-        box.querySelector("[data-lightbox-prev]")?.addEventListener("click", () => { box.classList.remove("is-zoomed"); show(index - 1); });
-        box.querySelector("[data-lightbox-next]")?.addEventListener("click", () => { box.classList.remove("is-zoomed"); show(index + 1); });
+        box.querySelector("[data-lightbox-prev]")?.addEventListener("click", () => { box.classList.remove("is-zoomed"); step(-1); });
+        box.querySelector("[data-lightbox-next]")?.addEventListener("click", () => { box.classList.remove("is-zoomed"); step(1); });
         box.addEventListener("click", (e) => e.target === box && box.close());
         box.addEventListener("keydown", (e) => {
             if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
                 box.classList.remove("is-zoomed");
-                show(index + (e.key === "ArrowLeft" ? -1 : 1));
+                step(e.key === "ArrowLeft" ? -1 : 1);
             }
         });
 

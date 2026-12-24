@@ -663,6 +663,9 @@ body:not(.builder-page) {
             padding-block: 14px;
             gap: 16px;
         }
+        .stock-breakdown dt {
+            text-wrap: balance;
+        }
         .stock-breakdown dd {
             font: 600 18px/1.5 var(--display);
             font-variant-numeric: tabular-nums;

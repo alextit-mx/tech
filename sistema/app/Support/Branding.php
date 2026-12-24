@@ -19,11 +19,61 @@ class Branding
         return self::url(self::stored('site'), 'img/ats-computer.png');
     }
 
+    public static function headerLogoUrl(int $height = 120): string
+    {
+        $path = self::stored('site');
+        $variant = $path ? $path.'.header-'.$height.'.png' : null;
+        if ($variant && Storage::disk('uploads')->exists($variant)) {
+            return self::url($variant, 'img/ats-computer.png');
+        }
+
+        return $path ? self::siteLogoUrl() : asset('img/ats-computer-'.($height === 88 ? 224 : 308).'.webp');
+    }
+
+    public static function generateHeaderVariants(): void
+    {
+        $path = self::stored('site');
+        if (! $path) {
+            return;
+        }
+        $disk = Storage::disk('uploads');
+        foreach ([88, 120] as $height) {
+            $variant = $path.'.header-'.$height.'.png';
+            if ($disk->exists($variant)) {
+                continue;
+            }
+            $image = @imagecreatefromstring($disk->get($path));
+            if (! $image instanceof GdImage) {
+                return;
+            }
+            try {
+                $scale = min(1, $height / imagesy($image), ($height === 88 ? 224 : 308) / imagesx($image));
+                self::writePng($image, $variant, max(1, (int) round(imagesx($image) * $scale)), max(1, (int) round(imagesy($image) * $scale)));
+            } finally {
+                imagedestroy($image);
+            }
+        }
+    }
+
     public static function pdfLogoPath(): string
     {
         $path = self::stored('pdf');
 
         return $path ? Storage::disk('uploads')->path($path) : public_path('img/ats-computer.png');
+    }
+
+    public static function ticketLogoPath(): string
+    {
+        $path = self::stored('ticket') ?? self::stored('pdf');
+
+        return $path ? Storage::disk('uploads')->path($path) : public_path('img/ats-computer.png');
+    }
+
+    public static function ticketLogo(): array
+    {
+        $path = self::stored('ticket');
+
+        return ['url' => self::url($path ?? self::stored('pdf'), 'img/ats-computer.png'), 'custom' => $path !== null];
     }
 
     public static function iconPath(int $size): string
@@ -48,6 +98,7 @@ class Branding
         return [
             'site' => ['url' => self::siteLogoUrl(), 'custom' => self::stored('site') !== null],
             'pdf' => ['url' => self::url(self::stored('pdf'), 'img/ats-computer.png'), 'custom' => self::stored('pdf') !== null],
+            'ticket' => self::ticketLogo(),
             'icon' => ['url' => self::iconUrl(), 'custom' => self::stored('icon') !== null],
         ];
     }
@@ -112,12 +163,19 @@ class Branding
                 return $old;
             });
             Cache::forget('setting:logo_'.$type);
+            if ($type === 'site' && $paths) {
+                self::generateHeaderVariants();
+            }
         } catch (Throwable $e) {
             Storage::disk('uploads')->delete($paths);
             throw $e;
         }
         if (is_string($old) && preg_match('~^branding/[a-zA-Z0-9-]+\.(png|jpg|jpeg|webp)$~D', $old)) {
-            Storage::disk('uploads')->delete($type === 'icon' ? array_map(fn ($size) => str_replace('-512.png', '-'.$size.'.png', $old), [32, 180, 512]) : [$old]);
+            Storage::disk('uploads')->delete(match ($type) {
+                'icon' => array_map(fn ($size) => str_replace('-512.png', '-'.$size.'.png', $old), [32, 180, 512]),
+                'site' => [$old, $old.'.header-88.png', $old.'.header-120.png'],
+                default => [$old],
+            });
         }
     }
 

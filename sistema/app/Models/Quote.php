@@ -12,17 +12,29 @@ class Quote extends Model
 {
     use HasFactory;
 
-    public const STATUSES = ['draft' => 'Borrador', 'sent' => 'Enviada', 'accepted' => 'Aceptada', 'rejected' => 'Rechazada'];
+    public const STATUSES = ['draft' => 'Borrador', 'sent' => 'Enviada', 'accepted' => 'Aceptada', 'rejected' => 'Rechazada', 'cancelled' => 'Cancelada'];
 
-    public const SOURCES = ['admin' => 'Mostrador', 'web' => 'Tienda en línea', 'builder' => 'Configurador'];
+    public const SOURCES = ['admin' => 'Mostrador', 'web' => 'Tienda en línea', 'builder' => 'Configurador', 'assistant' => 'Asistente en línea'];
 
-    protected $fillable = ['folio', 'customer_id', 'user_id', 'source', 'status', 'valid_until', 'build_name', 'discount', 'total', 'notes', 'internal_notes', 'public_token'];
+    /** Estado del pago en línea (Mercado Pago). */
+    public const PAYMENT_STATUSES = ['pending' => 'Pago en proceso', 'paid' => 'Pagada en línea', 'rejected' => 'Pago rechazado', 'review' => 'Pago por revisar'];
+
+    /** Partida de envío que agrega el cliente al pagar en línea (se reemplaza si cambia de opción). */
+    public const SHIPPING_SKU = 'ENVIO';
+
+    protected $fillable = ['folio', 'customer_id', 'user_id', 'source', 'status', 'valid_until', 'build_name', 'discount', 'total', 'notes', 'internal_notes', 'public_token',
+        'shipping', 'payment_status', 'paid_at'];
 
     protected $appends = ['display_status', 'subtotal', 'tax', 'has_pending_prices'];
 
     protected function casts(): array
     {
-        return ['valid_until' => 'date', 'discount' => 'decimal:2', 'total' => 'decimal:2'];
+        return ['valid_until' => 'date', 'discount' => 'decimal:2', 'total' => 'decimal:2', 'shipping' => 'array', 'paid_at' => 'datetime'];
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(QuotePayment::class)->latest('id');
     }
 
     public function customer(): BelongsTo
@@ -33,6 +45,11 @@ class Quote extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    public function sales(): HasMany
+    {
+        return $this->hasMany(Sale::class)->where('status', 'completed');
     }
 
     public function items(): HasMany

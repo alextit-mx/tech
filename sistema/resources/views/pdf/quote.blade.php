@@ -23,9 +23,13 @@
         "Vigencia: {$validity} ".($validity === 1 ? 'día' : 'días').'.',
         'Disponibilidad: sujeta a existencia al confirmar el pedido.',
         'Tiempo de entrega: sujeto a disponibilidad del proveedor.',
-        'Forma de pago: transferencia, efectivo o tarjeta.',
+        'Forma de pago: transferencia, efectivo, tarjeta o en línea con Mercado Pago desde el enlace de la cotización.',
         'Garantía: de acuerdo con las condiciones del fabricante.',
     ];
+    // Siempre visible, aunque se personalicen las condiciones en Ajustes.
+    if (! collect($terms)->contains(fn ($line) => str_contains(mb_strtolower($line), 'sin previo aviso'))) {
+        $terms[] = 'Precios sujetos a cambio sin previo aviso; se respetan durante la vigencia de esta cotización.';
+    }
     $bank = filled(setting('bank_details')) ? preg_split('/\R/', trim(setting('bank_details'))) : [];
     // El pie fijo (condiciones, datos bancarios y quién atendió) se repite en cada hoja; su alto se estima
     // por renglones para reservar el margen inferior y que la tabla nunca quede debajo.
@@ -191,5 +195,8 @@
 </table>
 
 @if ($quote->notes)<div class="notes"><span class="label">NOTAS</span><br />{!! nl2br(e($quote->notes)) !!}</div>@endif
+@isset($annexCards)
+    @include('pdf.quote-annex')
+@endisset
 </body>
 </html>

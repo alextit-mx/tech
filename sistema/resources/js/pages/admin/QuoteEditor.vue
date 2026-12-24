@@ -1,13 +1,59 @@
 <script setup lang="ts">
+import { pos, quotes as quoteIndex } from '@/routes/admin';
+import {
+    duplicate as duplicateQuote,
+    edit as editQuote,
+    pdf,
+    status as quoteStatus,
+    store,
+    update,
+} from '@/routes/admin/quotes';
+import PageHeader from '@/components/portal/PageHeader.vue';
+import { create as createWarranty } from '@/routes/admin/warranties';
+import {
+    ArrowDown,
+    ArrowLeft,
+    ArrowUp,
+    FileText,
+    LoaderCircle,
+    MoreHorizontal,
+    Plus,
+    Search,
+    Trash2,
+} from '@lucide/vue';
+import EmptyState from '@/components/portal/EmptyState.vue';
+import ModalActions from '@/components/portal/modal/ModalActions.vue';
+import ModalFormError from '@/components/portal/modal/ModalFormError.vue';
+import ConfirmModal from '@/components/portal/modal/ConfirmModal.vue';
+import { useModal, useModalEntry, useModalRoute } from '@/composables/useModal';
+import type { ModalOptions } from '@/composables/useModal';
+import { useModalForm } from '@/composables/useModalForm';
+import { firstError, http } from '@/lib/http';
+import { notify } from '@/portal/notify';
+import InputError from '@/components/InputError.vue';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
+    disableLeavingRow,
+    useEditableRows,
+} from '@/composables/useEditableRows';
+
+import { annex as quotePdfAnnex } from '@/routes/admin/quotes/pdf';
+import { show as showSale } from '@/routes/admin/sales';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { products as searchQuoteProducts } from '@/actions/App/Http/Controllers/Admin/QuoteController';
 import SearchHighlight from '@/components/SearchHighlight.vue';
 import CustomerPicker from '@/components/CustomerPicker.vue';
-import type { PickedCustomer } from '@/lib/customers';
+import type { PickedCustomer, SatCatalogs } from '@/lib/customers';
 
 interface Line {
     product_id: number | null;
@@ -23,6 +69,8 @@ interface Line {
     stock_24h?: number;
     image?: string;
     name?: string;
+    /** Fecha desde la que no viene en la lista del proveedor (oculto en la tienda). */
+    missing_since?: string | null;
 }
 
 const props = defineProps<{
@@ -33,12 +81,19 @@ const props = defineProps<{
     sources: Record<string, string>;
     links: { public: string; whatsapp: string | null } | null;
     margin: number | null;
+    sat: SatCatalogs;
+    onStatus?: (id: number) => void;
 }>();
 
-const page = usePage<any>();
+const page = usePage();
 const isOwner = computed(() => page.props.auth.user.role === 'owner');
 
-const form = useForm({
+const { entry } = useModalEntry();
+if (entry && props.quote) entry.title = props.quote.folio;
+/* Normalmente es una página completa; el modal queda solo por compatibilidad. */
+const inModal = !!entry;
+const { open } = useModal();
+const { form, message, send, controls, complete } = useModalForm({
     customer_id: props.customer?.id ?? null,
     status: props.quote?.status ?? 'draft',
     valid_until: (props.quote?.valid_until ?? props.defaults.valid_until).slice(
@@ -61,6 +116,20 @@ const form = useForm({
         unit_cost: i.unit_cost,
     })) as Line[],
 });
+
+const {
+    key: lineKey,
+    remove: removeLine,
+    clearUndo,
+} = useEditableRows(() => form.items);
+const fields = {
+    brand: 'Marca',
+    model: 'Modelo',
+    warranty: 'Garantía',
+} as const;
+type LineField = keyof Line;
+const lineError = (index: number, field: LineField) =>
+    form.errors[`items.${index}.${field}` as keyof typeof form.errors];
 
 const money = (n: number) =>
     '$' +
@@ -165,7 +234,7 @@ function addProduct(p: Line) {
     productQuery.value = '';
     closeProducts();
 }
-function addFree() {
+async function addFree() {
     form.items.push({
         product_id: null,
         sku: null,
@@ -176,114 +245,290 @@ function addFree() {
         quantity: 1,
         unit_price: null,
     });
+    await nextTick();
+    document
+        .getElementById(`quote-line-${lineKey(form.items.at(-1)!)}`)
+        ?.focus();
 }
 function move(i: number, dir: number) {
     const j = i + dir;
     if (j < 0 || j >= form.items.length) return;
     const [line] = form.items.splice(i, 1);
     form.items.splice(j, 0, line);
+    void nextTick(() => {
+        const command = document.getElementById(
+            `quote-move-${lineKey(line)}-${dir}`,
+        ) as HTMLButtonElement | null;
+        const description = document.getElementById(
+            `quote-line-${lineKey(line)}`,
+        );
+        (command && !command.disabled ? command : description)?.focus({
+            preventScroll: true,
+        });
+    });
 }
 
 /* ---------------- Guardar y acciones ---------------- */
 function save() {
-    form.transform((d) => ({
-        ...d,
-        items: d.items.map((l) => ({
-            ...l,
-            unit_price: l.unit_price === '' ? null : l.unit_price,
-        })),
-    }));
-    if (props.quote)
-        form.put(`/admin/quotes/${props.quote.id}`, { preserveScroll: true });
-    else form.post('/admin/quotes');
-}
-function setStatus(status: string) {
-    router.patch(
-        `/admin/quotes/${props.quote.id}/status`,
-        { status },
-        { preserveScroll: true, onSuccess: () => (form.status = status) },
+    const values = form.data();
+    void send(
+        props.quote ? 'PUT' : 'POST',
+        props.quote ? update.url(props.quote.id) : store.url(),
+        {
+            ...values,
+            items: values.items.map((line) => ({
+                ...line,
+                unit_price: line.unit_price === '' ? null : line.unit_price,
+            })),
+        },
+        (result: { id: number; folio?: string }) => {
+            clearUndo();
+            if (inModal) {
+                complete(result);
+                return;
+            }
+            if (props.quote) {
+                notify.success('Cotización guardada.');
+                router.reload({ only: ['quote', 'links', 'margin'] });
+                return;
+            }
+            notify.success(`Cotización ${result.folio ?? ''} creada.`);
+            router.visit(editQuote.url(result.id), { replace: true });
+        },
     );
 }
-function duplicate() {
-    router.post(`/admin/quotes/${props.quote.id}/duplicate`);
+controls(save);
+
+/* En página: avisar antes de salir con cambios sin guardar. */
+function warnUnload(event: BeforeUnloadEvent) {
+    if (form.isDirty && !form.processing) event.preventDefault();
+}
+let removeLeaveGuard: (() => void) | undefined;
+onMounted(() => {
+    if (inModal) return;
+    removeLeaveGuard = router.on('before', (event) => {
+        const visit = event.detail.visit;
+        if (!form.isDirty || form.processing || visit.method !== 'get') return true;
+        if (visit.url.pathname === window.location.pathname) return true;
+        return window.confirm(
+            'Tienes cambios sin guardar en la cotización. ¿Salir sin guardar?',
+        );
+    });
+    window.addEventListener('beforeunload', warnUnload);
+});
+onBeforeUnmount(() => {
+    removeLeaveGuard?.();
+    window.removeEventListener('beforeunload', warnUnload);
+});
+function saveShortcut(event: KeyboardEvent) {
+    if (inModal || !(event.ctrlKey || event.metaKey) || event.key !== 'Enter') return;
+    event.preventDefault();
+    save();
+}
+
+async function setStatus(status: string) {
+    const result = await http('PATCH', quoteStatus.url(props.quote.id), {
+        status,
+    });
+    if (!result.ok || !result.data) {
+        notify.error(firstError(result.data));
+        return;
+    }
+    form.status = status;
+    form.defaults('status', status);
+    props.onStatus?.(props.quote.id);
+}
+function duplicateOptions(): ModalOptions {
+    return {
+        title: '¿Duplicar la cotización guardada?',
+        description: form.isDirty
+            ? 'La copia se hará con los datos guardados. Los cambios de este formulario se perderán.'
+            : 'Se creará una cotización nueva con el mismo cliente y las mismas partidas.',
+        component: ConfirmModal,
+        size: 'small',
+        query: { duplicar: props.quote.id },
+        props: {
+            label: 'Duplicar cotización',
+            action: () => http('POST', duplicateQuote.url(props.quote.id)),
+        },
+        onSaved: inModal
+            ? complete
+            : (result) => {
+                  form.defaults();
+                  form.reset();
+                  router.visit(editQuote.url((result as { id: number }).id));
+              },
+    };
+}
+useModalRoute((query) =>
+    props.quote && query.get('duplicar') === String(props.quote.id)
+        ? duplicateOptions()
+        : undefined,
+);
+function duplicate(event: Event) {
+    open(duplicateOptions(), event);
 }
 </script>
 
 <template>
-    <Head :title="quote ? quote.folio : 'Nueva cotización'" />
-    <section class="space-y-6 p-6">
-        <div class="flex flex-wrap items-end justify-between gap-4">
-            <div>
-                <Link
-                    href="/admin/quotes"
-                    class="text-sm text-muted-foreground underline"
-                    >← Cotizaciones</Link
-                >
-                <h1 class="text-3xl font-bold">
-                    {{ quote ? quote.folio : 'Nueva cotización' }}
-                </h1>
-                <p v-if="quote" class="text-sm text-muted-foreground">
-                    {{ sources[quote.source] }} ·
-                    {{ quote.user?.name ?? 'Sin vendedor' }} · creada
-                    {{ new Date(quote.created_at).toLocaleString('es-MX') }}
-                </p>
-            </div>
-            <div v-if="quote" class="flex flex-wrap gap-2">
-                <a
-                    :href="`/admin/quotes/${quote.id}/pdf`"
-                    target="_blank"
-                    class="rounded border px-3 py-2"
-                    >PDF</a
-                >
-                <a
-                    v-if="links?.whatsapp"
-                    :href="links.whatsapp"
-                    target="_blank"
-                    rel="noopener"
-                    class="rounded bg-primary px-3 py-2 font-semibold text-primary-foreground"
-                    @click="quote.status === 'draft' && setStatus('sent')"
-                    >Enviar por WhatsApp</a
-                >
-                <a
-                    :href="links?.public"
-                    target="_blank"
-                    class="rounded border px-3 py-2"
-                    >Ver como cliente</a
-                >
+    <Head v-if="!inModal" :title="quote ? quote.folio : 'Nueva cotización'" />
+    <section
+        class="portal-pilot portal-quote-editor"
+        :class="{ 'portal-quote-page': !inModal }"
+        @keydown="saveShortcut"
+    >
+        <div v-if="!inModal" class="portal-quote-page-head">
+            <Link :href="quoteIndex.url()" class="portal-quote-back">
+                <ArrowLeft :size="16" aria-hidden="true" /> Cotizaciones
+            </Link>
+            <PageHeader
+                :title="quote ? `Cotización ${quote.folio}` : 'Nueva cotización'"
+                :description="
+                    quote
+                        ? `${statuses[quote.status] ?? quote.status} · vigente hasta ${new Date(form.valid_until + 'T12:00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'long' })}`
+                        : 'Elige al cliente, agrega productos y guarda para compartirla.'
+                "
+            />
+        </div>
+        <header
+            v-if="quote"
+            class="mb-4 flex flex-wrap items-center justify-between gap-3"
+        >
+            <p class="text-sm text-muted-foreground">
+                {{ sources[quote.source] }} ·
+                {{ quote.user?.name ?? 'Sin vendedor' }} ·
+                {{ new Date(quote.created_at).toLocaleString('es-MX') }}
+            </p>
+            <div class="flex flex-wrap gap-2">
                 <Button
+                    v-if="page.props.auth.canSell"
                     variant="outline"
-                    class="rounded border px-3 py-2"
-                    @click="duplicate"
+                    as-child
                 >
-                    Duplicar
+                    <Link :href="pos.url({ query: { quote: quote.id } })"
+                        >Convertir en venta</Link
+                    >
                 </Button>
-                <Link
-                    v-if="quote.status === 'accepted'"
-                    :href="`/admin/warranties/create?quote=${quote.id}`"
-                    class="rounded border px-3 py-2"
-                    >Emitir garantía</Link
-                >
+                <DropdownMenu>
+                    <DropdownMenuTrigger as-child>
+                        <Button variant="outline"
+                            ><MoreHorizontal aria-hidden="true" /> Compartir y
+                            más</Button
+                        >
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent
+                        class="portal-layer min-w-52"
+                        align="end"
+                    >
+                        <DropdownMenuItem v-if="links?.whatsapp" as-child>
+                            <a
+                                :href="links.whatsapp"
+                                target="_blank"
+                                rel="noopener"
+                                @click="
+                                    quote.status === 'draft' &&
+                                    setStatus('sent')
+                                "
+                                >Enviar por WhatsApp</a
+                            >
+                        </DropdownMenuItem>
+                        <DropdownMenuItem as-child
+                            ><a
+                                :href="pdf.url(quote.id)"
+                                target="_blank"
+                                rel="noopener"
+                                >Ver PDF</a
+                            ></DropdownMenuItem
+                        >
+                        <DropdownMenuItem as-child
+                            ><a
+                                :href="quotePdfAnnex.url(quote.id)"
+                                target="_blank"
+                                rel="noopener"
+                                >Cotización + anexos</a
+                            ></DropdownMenuItem
+                        >
+                        <DropdownMenuItem v-if="links?.public" as-child
+                            ><a
+                                :href="links.public"
+                                target="_blank"
+                                rel="noopener"
+                                >Ver como cliente</a
+                            ></DropdownMenuItem
+                        >
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem @select="duplicate"
+                            >Duplicar cotización</DropdownMenuItem
+                        >
+                        <DropdownMenuItem
+                            v-if="quote.status === 'accepted'"
+                            as-child
+                        >
+                            <Link
+                                :href="
+                                    createWarranty.url({
+                                        query: { quote: quote.id },
+                                    })
+                                "
+                                >Emitir garantía</Link
+                            >
+                        </DropdownMenuItem>
+                    </DropdownMenuContent>
+                </DropdownMenu>
             </div>
+        </header>
+        <div
+            v-if="quote?.sales?.length"
+            class="flex flex-wrap gap-2"
+            aria-label="Ventas de esta cotización"
+        >
+            <Link
+                v-for="sale in quote.sales"
+                :key="sale.id"
+                :href="showSale.url(sale.id)"
+                class="portal-chip"
+                >Vendida · {{ sale.folio }}</Link
+            >
         </div>
 
-        <div
-            class="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_340px]"
-        >
-            <div class="space-y-6">
+        <div class="portal-workbench portal-quote-workbench">
+            <div class="grid content-start gap-4">
                 <!-- Cliente -->
-                <div class="rounded-xl border p-4">
+                <div
+                    class="portal-surface p-4"
+                    tabindex="-1"
+                    :data-quote-error="
+                        form.errors.customer_id ? 'true' : undefined
+                    "
+                >
                     <h2 class="mb-3 font-semibold">Cliente</h2>
                     <CustomerPicker
                         v-model="customer"
+                        :sat="sat"
                         :error="form.errors.customer_id"
                     />
                 </div>
 
                 <!-- Partidas -->
                 <div class="rounded-xl border">
-                    <div class="flex flex-wrap items-center gap-2 border-b p-4">
-                        <h2 class="mr-auto font-semibold">Partidas</h2>
-                        <div class="relative w-full sm:w-96">
+                    <div class="portal-panel-heading">
+                        <h2>
+                            Partidas
+                            <span
+                                class="ml-1 text-sm font-normal text-muted-foreground"
+                                >{{ form.items.length }}</span
+                            >
+                        </h2>
+                        <Button type="button" variant="outline" @click="addFree"
+                            ><Plus aria-hidden="true" />Partida libre</Button
+                        >
+                    </div>
+                    <div class="portal-line-search">
+                        <div class="relative w-full">
+                            <Search
+                                class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+                                aria-hidden="true"
+                            />
                             <Input
                                 aria-label="Agregar producto"
                                 role="combobox"
@@ -298,21 +543,31 @@ function duplicate() {
                                 @keydown="productKey"
                                 @blur="closeProducts"
                                 v-model="productQuery"
-                                placeholder="Nombre, SKU, modelo o marca"
-                                class="w-full rounded-md border px-3 py-2"
+                                placeholder="Nombre, SKU, modelo o marca…"
+                                name="product_search"
+                                autocomplete="off"
+                                class="w-full pl-9"
                                 @input="searchProducts"
                             />
                             <div
                                 v-if="searching || searched || searchError"
-                                class="absolute right-0 z-20 mt-1 w-full rounded-md border bg-popover text-popover-foreground shadow-lg sm:w-[32rem]"
+                                class="portal-search-results"
                             >
-                                <p
+                                <div
                                     v-if="searching"
+                                    class="portal-command-loading p-2"
                                     role="status"
-                                    class="p-4 text-sm text-muted-foreground"
                                 >
-                                    Buscando…
-                                </p>
+                                    <span class="sr-only"
+                                        >Buscando productos…</span
+                                    >
+                                    <div
+                                        v-for="n in 2"
+                                        :key="n"
+                                        class="portal-skeleton"
+                                        aria-hidden="true"
+                                    />
+                                </div>
                                 <p
                                     v-else-if="searchError"
                                     role="alert"
@@ -357,6 +612,8 @@ function duplicate() {
                                             <img
                                                 :src="p.image"
                                                 alt=""
+                                                width="48"
+                                                height="48"
                                                 class="h-12 w-12 shrink-0 rounded border bg-muted object-contain"
                                             />
                                             <span class="min-w-0 flex-1">
@@ -387,6 +644,12 @@ function duplicate() {
                                                     24 h:
                                                     {{ p.stock_24h }}</span
                                                 >
+                                                <span
+                                                    v-if="p.missing_since"
+                                                    class="mt-1 block text-xs font-medium text-amber-600 dark:text-amber-400"
+                                                    >No viene en la lista del proveedor desde el
+                                                    {{ p.missing_since }}: confirma precio y existencia antes de cotizar.</span
+                                                >
                                             </span>
                                             <span
                                                 class="shrink-0 text-sm font-semibold tabular-nums"
@@ -405,185 +668,179 @@ function duplicate() {
                                 </ul>
                             </div>
                         </div>
-                        <Button
-                            variant="outline"
-                            class="rounded border px-3 py-2"
-                            @click="addFree"
+                    </div>
+                    <EmptyState
+                        v-if="!form.items.length"
+                        title="Agrega una partida"
+                        description="Busca un producto o captura una partida libre."
+                        :icon="FileText"
+                    />
+                    <TransitionGroup
+                        name="portal-list"
+                        @before-leave="disableLeavingRow"
+                        tag="ol"
+                        class="portal-entry-list"
+                    >
+                        <li
+                            v-for="(line, index) in form.items"
+                            :key="lineKey(line)"
+                            class="portal-quote-line"
                         >
-                            Partida libre
-                        </Button>
-                    </div>
-                    <div class="overflow-x-auto">
-                        <table class="quote-lines w-full text-sm">
-                            <thead class="bg-muted text-left">
-                                <tr>
-                                    <th class="p-2">Descripción</th>
-                                    <th class="w-20 p-2">Cant.</th>
-                                    <th class="w-32 p-2">Precio c/IVA</th>
-                                    <th
-                                        v-if="isOwner"
-                                        class="w-24 p-2 text-right"
+                            <div class="portal-entry-header">
+                                <p class="text-sm text-muted-foreground">
+                                    Partida {{ index + 1
+                                    }}<template v-if="line.sku">
+                                        · {{ line.sku }}</template
                                     >
-                                        Costo
-                                    </th>
-                                    <th class="w-28 p-2 text-right">Importe</th>
-                                    <th class="w-24 p-2"></th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                <tr
-                                    v-for="(l, i) in form.items"
-                                    :key="i"
-                                    class="border-t align-top"
+                                </p>
+                                <div class="portal-entry-tools">
+                                    <Button
+                                        size="icon"
+                                        variant="ghost"
+                                        :disabled="index === 0"
+                                        :aria-label="`Subir partida ${index + 1}`"
+                                        :id="`quote-move-${lineKey(line)}--1`"
+                                        title="Subir partida"
+                                        @click="move(index, -1)"
+                                        ><ArrowUp aria-hidden="true"
+                                    /></Button>
+                                    <Button
+                                        size="icon"
+                                        variant="ghost"
+                                        :disabled="
+                                            index === form.items.length - 1
+                                        "
+                                        :aria-label="`Bajar partida ${index + 1}`"
+                                        :id="`quote-move-${lineKey(line)}-1`"
+                                        title="Bajar partida"
+                                        @click="move(index, 1)"
+                                        ><ArrowDown aria-hidden="true"
+                                    /></Button>
+                                    <Button
+                                        size="icon"
+                                        variant="ghost"
+                                        :aria-label="`Quitar partida ${index + 1}`"
+                                        title="Quitar partida"
+                                        @click="removeLine(index)"
+                                        ><Trash2 aria-hidden="true"
+                                    /></Button>
+                                </div>
+                            </div>
+                            <label class="grid gap-1">
+                                <span class="sr-only"
+                                    >Descripción de partida
+                                    {{ index + 1 }}</span
                                 >
-                                    <td class="p-2">
-                                        <Input
-                                            aria-label="Descripción"
-                                            v-model="l.description"
-                                            class="w-full rounded border px-2 py-1"
-                                            placeholder="Descripción"
-                                        />
-                                        <div
-                                            class="mt-2 grid min-w-72 gap-2 sm:grid-cols-3"
-                                        >
-                                            <label
-                                                v-for="field in [
-                                                    'brand',
-                                                    'model',
-                                                    'warranty',
-                                                ] as const"
-                                                :key="field"
-                                                class="grid gap-1 text-xs text-muted-foreground"
-                                            >
-                                                {{
-                                                    {
-                                                        brand: 'Marca',
-                                                        model: 'Modelo',
-                                                        warranty: 'Garantía',
-                                                    }[field]
-                                                }}
-                                                <Input
-                                                    v-model="l[field]"
-                                                    :aria-label="`${{ brand: 'Marca', model: 'Modelo', warranty: 'Garantía' }[field]} de la partida ${i + 1}`"
-                                                    maxlength="255"
-                                                    class="min-w-0"
-                                                />
-                                                <small
-                                                    v-if="
-                                                        (form.errors as any)[
-                                                            `items.${i}.${field}`
-                                                        ]
-                                                    "
-                                                    class="text-destructive"
-                                                    >{{
-                                                        (form.errors as any)[
-                                                            `items.${i}.${field}`
-                                                        ]
-                                                    }}</small
-                                                >
-                                            </label>
-                                        </div>
-                                        <small
-                                            v-if="l.sku"
-                                            class="text-muted-foreground"
-                                            >{{ l.sku }}</small
-                                        >
-                                        <p
-                                            v-if="
-                                                (form.errors as any)[
-                                                    `items.${i}.description`
-                                                ]
-                                            "
-                                            class="text-xs text-destructive"
-                                        >
-                                            {{
-                                                (form.errors as any)[
-                                                    `items.${i}.description`
-                                                ]
-                                            }}
-                                        </p>
-                                    </td>
-                                    <td class="p-2">
-                                        <Input
-                                            aria-label="Cantidad"
-                                            v-model.number="l.quantity"
-                                            type="number"
-                                            min="1"
-                                            class="w-full rounded border px-2 py-1"
-                                        />
-                                    </td>
-                                    <td class="p-2">
-                                        <Input
-                                            aria-label="Precio con IVA"
-                                            v-model="l.unit_price"
-                                            type="number"
-                                            min="0"
-                                            step="0.01"
-                                            placeholder="Por confirmar"
-                                            class="w-full rounded border px-2 py-1"
-                                        />
-                                    </td>
-                                    <td
-                                        v-if="isOwner"
-                                        class="p-2 text-right text-muted-foreground tabular-nums"
-                                    >
+                                <Input
+                                    :id="`quote-line-${lineKey(line)}`"
+                                    v-model="line.description"
+                                    maxlength="255"
+                                    placeholder="Descripción de la partida…"
+                                    :aria-invalid="
+                                        !!lineError(index, 'description')
+                                    "
+                                />
+                                <InputError
+                                    :message="lineError(index, 'description')"
+                                />
+                            </label>
+                            <div class="portal-entry-values">
+                                <label class="grid gap-1 text-sm"
+                                    >Cantidad
+                                    <Input
+                                        v-model.number="line.quantity"
+                                        type="number"
+                                        inputmode="numeric"
+                                        min="1"
+                                        max="999"
+                                        :aria-invalid="
+                                            !!lineError(index, 'quantity')
+                                        "
+                                    />
+                                    <InputError
+                                        :message="lineError(index, 'quantity')"
+                                    />
+                                </label>
+                                <label class="grid gap-1 text-sm"
+                                    >Precio con IVA
+                                    <Input
+                                        v-model="line.unit_price"
+                                        type="number"
+                                        inputmode="decimal"
+                                        min="0"
+                                        step="0.01"
+                                        placeholder="Por confirmar"
+                                        :aria-invalid="
+                                            !!lineError(index, 'unit_price')
+                                        "
+                                    />
+                                    <InputError
+                                        :message="
+                                            lineError(index, 'unit_price')
+                                        "
+                                    />
+                                </label>
+                                <dl class="portal-entry-total">
+                                    <dt>Importe</dt>
+                                    <dd>
                                         {{
-                                            l.unit_cost
-                                                ? money(Number(l.unit_cost))
-                                                : '—'
-                                        }}
-                                    </td>
-                                    <td class="p-2 text-right tabular-nums">
-                                        {{
-                                            lineTotal(l) === null
+                                            lineTotal(line) === null
                                                 ? 'Por confirmar'
-                                                : money(lineTotal(l)!)
+                                                : money(lineTotal(line)!)
                                         }}
-                                    </td>
-                                    <td
-                                        class="p-2 text-right whitespace-nowrap"
+                                    </dd>
+                                </dl>
+                            </div>
+                            <details
+                                :open="
+                                    Object.keys(fields).some((field) =>
+                                        lineError(index, field as LineField),
+                                    ) || undefined
+                                "
+                            >
+                                <summary>
+                                    Marca, modelo y garantía<template
+                                        v-if="isOwner && line.unit_cost"
                                     >
-                                        <Button
-                                            variant="ghost"
-                                            class="px-1"
-                                            title="Subir"
-                                            @click="move(i, -1)"
-                                        >
-                                            ↑
-                                        </Button>
-                                        <Button
-                                            variant="ghost"
-                                            class="px-1"
-                                            title="Bajar"
-                                            @click="move(i, 1)"
-                                        >
-                                            ↓
-                                        </Button>
-                                        <Button
-                                            variant="ghost"
-                                            class="px-1 text-destructive"
-                                            title="Quitar"
-                                            @click="form.items.splice(i, 1)"
-                                        >
-                                            ×
-                                        </Button>
-                                    </td>
-                                </tr>
-                                <tr v-if="!form.items.length">
-                                    <td
-                                        colspan="6"
-                                        class="p-6 text-center text-muted-foreground"
+                                        · Costo
+                                        {{
+                                            money(Number(line.unit_cost))
+                                        }}</template
                                     >
-                                        Busca un producto o agrega una partida
-                                        libre.
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
+                                </summary>
+                                <div class="mt-2 grid gap-2 sm:grid-cols-3">
+                                    <label
+                                        v-for="(label, field) in fields"
+                                        :key="field"
+                                        class="grid gap-1 text-sm"
+                                    >
+                                        {{ label }}
+                                        <Input
+                                            v-model="line[field]"
+                                            maxlength="255"
+                                            :aria-invalid="
+                                                !!lineError(index, field)
+                                            "
+                                        />
+                                        <InputError
+                                            :message="lineError(index, field)"
+                                        />
+                                    </label>
+                                </div>
+                            </details>
+                            <InputError
+                                v-for="field in ['product_id', 'sku'] as const"
+                                :key="field"
+                                :message="lineError(index, field)"
+                            />
+                        </li>
+                    </TransitionGroup>
                     <p
                         v-if="form.errors.items"
                         class="p-3 text-sm text-destructive"
+                        role="alert"
+                        tabindex="-1"
+                        data-quote-error
                     >
                         {{ form.errors.items }}
                     </p>
@@ -593,28 +850,37 @@ function duplicate() {
                     <label class="grid gap-1 text-sm"
                         >Notas para el cliente (salen en el PDF)<Textarea
                             v-model="form.notes"
+                            :aria-invalid="!!form.errors.notes"
+                            maxlength="2000"
                             rows="3"
                             class="rounded-md border px-3 py-2"
-                        />
+                        /><InputError :message="form.errors.notes" />
                     </label>
                     <label class="grid gap-1 text-sm"
                         >Notas internas<Textarea
                             v-model="form.internal_notes"
+                            :aria-invalid="!!form.errors.internal_notes"
+                            maxlength="2000"
                             rows="3"
                             class="rounded-md border px-3 py-2"
-                        />
+                        /><InputError :message="form.errors.internal_notes" />
                     </label>
                 </div>
             </div>
 
             <!-- Resumen -->
             <aside
-                class="h-fit space-y-4 rounded-xl border p-4 xl:sticky xl:top-4"
+                class="portal-surface portal-quote-summary h-fit space-y-4 p-4"
             >
+                <div class="portal-summary-heading">
+                    <h2>Resumen</h2>
+                    <span>MXN · IVA incluido</span>
+                </div>
                 <label class="grid gap-1 text-sm"
                     >Estado
                     <select
                         v-model="form.status"
+                        :aria-invalid="!!form.errors.status"
                         class="rounded-md border px-3 py-2"
                     >
                         <option
@@ -623,27 +889,34 @@ function duplicate() {
                             :value="key"
                         >
                             {{ label }}
-                        </option>
-                    </select>
+                        </option></select
+                    ><InputError :message="form.errors.status" />
                 </label>
                 <label class="grid gap-1 text-sm"
                     >Vigente hasta<Input
                         v-model="form.valid_until"
+                        :aria-invalid="!!form.errors.valid_until"
                         type="date"
-                        class="rounded-md border px-3 py-2"
+                        class="rounded-md border px-3 py-2" /><InputError
+                        :message="form.errors.valid_until"
                 /></label>
                 <label class="grid gap-1 text-sm"
-                    >Nombre de la build (opcional)<Input
+                    >Nombre del equipo (opcional)<Input
                         v-model="form.build_name"
-                        class="rounded-md border px-3 py-2"
+                        maxlength="80"
+                        :aria-invalid="!!form.errors.build_name"
+                        class="rounded-md border px-3 py-2" /><InputError
+                        :message="form.errors.build_name"
                 /></label>
                 <label class="grid gap-1 text-sm"
                     >Descuento con IVA<Input
                         v-model.number="form.discount"
+                        :aria-invalid="!!form.errors.discount"
                         type="number"
                         min="0"
                         step="0.01"
-                        class="rounded-md border px-3 py-2"
+                        class="rounded-md border px-3 py-2" /><InputError
+                        :message="form.errors.discount"
                 /></label>
                 <dl class="space-y-1 border-t pt-3 text-sm">
                     <div class="flex justify-between">
@@ -656,9 +929,9 @@ function duplicate() {
                             {{ money(total - total / 1.16) }}
                         </dd>
                     </div>
-                    <div class="flex justify-between text-lg font-bold">
+                    <div class="portal-summary-total">
                         <dt>{{ pending ? 'Total parcial' : 'Total' }}</dt>
-                        <dd class="tabular-nums">{{ money(total) }}</dd>
+                        <dd class="portal-total">{{ money(total) }}</dd>
                     </div>
                     <p
                         v-if="pending"
@@ -674,20 +947,52 @@ function duplicate() {
                         <dd>{{ (margin * 100).toFixed(1) }}%</dd>
                     </div>
                 </dl>
-                <Button
-                    class="w-full rounded bg-primary px-4 py-2 font-semibold text-primary-foreground disabled:opacity-50"
-                    :disabled="form.processing"
-                    @click="save"
-                >
-                    {{ form.processing ? 'Guardando…' : 'Guardar cotización' }}
-                </Button>
-                <p
-                    v-if="Object.keys(form.errors).length"
-                    class="text-sm text-destructive"
-                >
-                    Revisa los campos marcados.
-                </p>
+                <ModalFormError :message="message || form.errors.items" />
             </aside>
         </div>
+
+        <!-- Barra fija para guardar (solo en página) -->
+        <div v-if="!inModal" class="portal-quote-savebar">
+            <p>
+                <span>{{ pending ? 'Total parcial' : 'Total con IVA' }}</span>
+                <strong>{{ money(total) }}</strong>
+                <em v-if="form.isDirty">Cambios sin guardar</em>
+            </p>
+            <div class="flex gap-2">
+                <Button variant="outline" as-child>
+                    <Link :href="quoteIndex.url()">Volver</Link>
+                </Button>
+                <Button
+                    class="portal-primary"
+                    :disabled="form.processing"
+                    :aria-busy="form.processing"
+                    aria-keyshortcuts="Control+Enter Meta+Enter"
+                    @click="save"
+                >
+                    <LoaderCircle
+                        v-if="form.processing"
+                        class="size-4 animate-spin"
+                        aria-hidden="true"
+                    />
+                    {{
+                        form.processing
+                            ? 'Guardando…'
+                            : quote
+                              ? 'Guardar cambios'
+                              : 'Crear cotización'
+                    }}
+                </Button>
+            </div>
+        </div>
     </section>
+    <ModalActions
+        label="Guardar cotización"
+        :processing="form.processing"
+        @submit="save"
+    >
+        <template #context>
+            <span>{{ pending ? 'Total parcial' : 'Total con IVA' }}</span>
+            <strong class="ml-2 text-foreground">{{ money(total) }}</strong>
+        </template>
+    </ModalActions>
 </template>

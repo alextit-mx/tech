@@ -11,7 +11,6 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { BokehPass } from 'three/addons/postprocessing/BokehPass.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { RectAreaLightUniformsLib } from 'three/addons/lights/RectAreaLightUniformsLib.js';
-import { Reflector } from 'three/addons/objects/Reflector.js';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
 import { OutlinePass } from 'three/addons/postprocessing/OutlinePass.js';
@@ -21,6 +20,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import type { Part, Slot } from './rules';
+import { ArrivalQueue } from './queue';
 import { ledShader, surfaceTexture } from './surfaces';
 
 const RED = new THREE.Color('#E30613');
@@ -114,9 +114,13 @@ export class PcScene {
     private outline: OutlinePass | null = null;
     private gtao: GTAOPass | null = null;
     private grain: ShaderPass | null = null;
-    private reflector: Reflector | null = null;
     private clock = new THREE.Clock();
     private parts = new Map<Slot, THREE.Group>();
+    private arrivals = new ArrivalQueue();
+    private batching = false;
+    private batchParts: readonly Part[] = [];
+    private batchUsed = false;
+    private assetsReady: Promise<void>;
     private ledTime = { value: 0 };
     private ledRainbow = { value: 0 };
     private spill: THREE.PointLight[] = [];
@@ -136,7 +140,14 @@ export class PcScene {
     private fans: THREE.Object3D[] = [];
     private glows: Glow[] = [];
     private bursts: Burst[] = [];
-    private dust: THREE.Points | null = null;
+    private backdropSize = { value: new THREE.Vector2(1, 1) };
+    private backdropScene = new THREE.Scene();
+    private backdropCamera = new THREE.Camera();
+    private backdropTarget = new THREE.WebGLRenderTarget(1, 1, {
+        type: THREE.HalfFloatType,
+        depthBuffer: false,
+    });
+    private studio = new THREE.Group();
     private emblem: THREE.Points | null = null;
     private pcb: THREE.MeshStandardMaterial[] = [];
     private shared = new Set<THREE.Material>();
@@ -231,8 +242,16 @@ export class PcScene {
         );
 
         this.lights();
-        // Sin piso: la PC flota en el espacio entre partículas (preferencia del usuario). Para volver: this.floor();
+        this.scene.add(this.studio);
+        // El decorado no aporta oclusión ni profundidad a los pases de las piezas.
+        this.scene.onBeforeRender = () => {
+            this.studio.visible = this.scene.overrideMaterial === null;
+        };
+        this.scene.onAfterRender = () => {
+            this.studio.visible = true;
+        };
         this.atmosphere();
+        this.floor();
 
         this.postprocessing();
         this.renderer.info.autoReset = false;
@@ -240,8 +259,14 @@ export class PcScene {
             once: true,
         });
         // Se difiere hasta que exista el primer cuadro; no bloquea el HUD ni el loader.
-        requestAnimationFrame(() => {
-            if (!this.destroyed) void this.loadEnvironment();
+        this.assetsReady = new Promise((resolve) => {
+            requestAnimationFrame(() => {
+                if (this.destroyed) return resolve();
+                void Promise.all([
+                    this.loadEnvironment(),
+                    document.fonts.ready,
+                ]).then(() => resolve());
+            });
         });
 
         canvas.addEventListener('pointermove', this.onPointerMove);
@@ -256,7 +281,171 @@ export class PcScene {
         this.renderer.setAnimationLoop(() => this.frame());
     }
 
-    /** Equipa o quita una pieza. `animate` en falso para restaurar una build guardada sin vuelos. */
+    /** Prepara todo el lote antes de volar: el estado comercial vive fuera de la escena. */
+    async setParts(
+        parts: readonly Part[],
+        callbacks: {
+            instant?: boolean;
+            onStart?: (part: Part) => void;
+            onArrive?: (part: Part) => void;
+        } = {},
+    ): Promise<boolean> {
+        this.cancelBatch(false);
+        this.batchUsed = this.batching = true;
+        this.batchParts = parts;
+        this.entering = true;
+        this.controls.enabled = false;
+        gsap.killTweensOf([this.camera.position, this.controls.target]);
+        for (const slot of this.parts.keys()) this.setPart(slot, null);
+        this.canvas.dataset.batch = 'preparing';
+        const instant =
+            this.opts.reduced ||
+            (this.opts.lowPower && callbacks.instant === true);
+        const finished = await this.arrivals.run(parts, {
+            prepare: async (signal) => {
+                await this.assetsReady;
+                if (signal.aborted || this.destroyed) return;
+                for (const part of parts) {
+                    await this.batchFrame(signal);
+                    if (signal.aborted) return;
+                    this.setPart(part.slot, part, false);
+                    this.parts.get(part.slot)!.visible = false;
+                }
+                const warm = new THREE.Scene();
+                warm.fog = this.scene.fog;
+                warm.background = this.scene.background;
+                warm.environment = this.scene.environment;
+                warm.environmentIntensity = this.scene.environmentIntensity;
+                warm.environmentRotation.copy(this.scene.environmentRotation);
+                for (const group of this.parts.values()) {
+                    const clone = group.clone(true);
+                    clone.visible = true;
+                    clone.traverse((object) => (object.frustumCulled = false));
+                    warm.add(clone);
+                }
+                // Las mismas luces y entorno producen los mismos programas que la escena final.
+                this.scene.children.forEach((object) => {
+                    if ((object as THREE.Light).isLight)
+                        warm.add(object.clone());
+                });
+                await this.renderer.compileAsync(warm, this.camera);
+                if (signal.aborted || this.destroyed) return;
+                // También sube texturas y buffers antes de la primera llegada, fuera de pantalla.
+                const size = this.renderer.getDrawingBufferSize(
+                    new THREE.Vector2(),
+                );
+                const target = new THREE.WebGLRenderTarget(size.x, size.y, {
+                    type: THREE.HalfFloatType,
+                });
+                const previous = this.renderer.getRenderTarget();
+                try {
+                    this.renderer.setRenderTarget(target);
+                    this.renderer.render(warm, this.camera);
+                } finally {
+                    this.renderer.setRenderTarget(previous);
+                    target.dispose();
+                    for (const object of warm.children)
+                        if ((object as THREE.Light).isLight)
+                            (
+                                object as THREE.DirectionalLight
+                            ).shadow?.dispose();
+                    this.renderer.shadowMap.needsUpdate = true;
+                }
+                await this.batchFrame(signal);
+                if (!signal.aborted) this.canvas.dataset.batch = 'arriving';
+            },
+            arrive: (part, signal) =>
+                this.quickArrival(part.slot, signal, instant),
+            ...callbacks,
+            onComplete: () => {
+                this.batching = false;
+                this.batchParts = [];
+                this.canvas.dataset.batch = 'complete';
+                if (!instant) this.pulse();
+                this.focus(null);
+            },
+        });
+        return finished;
+    }
+
+    cancelBatch(settle = true): void {
+        this.arrivals.cancel();
+        if (!this.batching) return;
+        this.batching = false;
+        this.entering = false;
+        this.controls.enabled = true;
+        this.canvas.dataset.batch = 'cancelled';
+        const pending = this.batchParts;
+        this.batchParts = [];
+        if (settle)
+            for (const part of pending)
+                if (!this.parts.has(part.slot))
+                    this.setPart(part.slot, part, false);
+        for (const [slot, group] of this.parts) {
+            (group.userData.arrival as gsap.core.Timeline | undefined)?.kill();
+            group.position.copy(ANCHORS[slot].home);
+            group.rotation.set(0, 0, 0);
+            group.scale.setScalar(1);
+            group.visible = true;
+        }
+        this.renderer.shadowMap.needsUpdate = true;
+    }
+
+    private batchFrame(signal: AbortSignal): Promise<void> {
+        return new Promise((resolve) => {
+            const done = () => {
+                cancelAnimationFrame(id);
+                signal.removeEventListener('abort', done);
+                resolve();
+            };
+            const id = requestAnimationFrame(done);
+            signal.addEventListener('abort', done, { once: true });
+            if (signal.aborted) done();
+        });
+    }
+
+    private quickArrival(
+        slot: Slot,
+        signal: AbortSignal,
+        instant: boolean,
+    ): Promise<void> {
+        const group = this.parts.get(slot)!;
+        group.visible = true;
+        if (instant) return Promise.resolve();
+        const home = ANCHORS[slot].home;
+        group.position.set(home.x, home.y + 1.3, home.z + 0.3);
+        group.rotation.set(0.1, -0.35, 0.05);
+        group.scale.setScalar(0.85);
+        return new Promise((resolve) => {
+            const done = () => {
+                signal.removeEventListener('abort', stop);
+                this.renderer.shadowMap.needsUpdate = true;
+                resolve();
+            };
+            const stop = () => {
+                timeline.kill();
+                done();
+            };
+            const timeline = gsap.timeline({ onComplete: done });
+            group.userData.arrival = timeline;
+            signal.addEventListener('abort', stop, { once: true });
+            timeline
+                .to(group.position, {
+                    x: home.x,
+                    y: home.y,
+                    z: home.z,
+                    duration: 0.45,
+                    ease: 'power2.out',
+                    onUpdate: () => {
+                        this.renderer.shadowMap.needsUpdate = true;
+                    },
+                })
+                .to(group.rotation, { x: 0, y: 0, z: 0, duration: 0.45 }, 0)
+                .to(group.scale, { x: 1, y: 1, z: 1, duration: 0.45 }, 0);
+        });
+    }
+
+    /** Equipa o quita una pieza; la llegada individual conserva sus efectos. */
     setPart(slot: Slot, part: Part | null, animate = true): void {
         const old = this.parts.get(slot);
         if (old) {
@@ -516,9 +705,16 @@ export class PcScene {
         if (!w || !h) return;
         this.renderer.setSize(w, h, false);
         this.composer?.setSize(w, h);
-        this.reflector
-            ?.getRenderTarget()
-            .setSize(Math.round(w * 0.5), Math.round(h * 0.5));
+        // El telón no cambia con el tiempo: se calcula solo al redimensionar.
+        const backdropScale = Math.min(1, 256 / Math.max(w, h));
+        const backdropWidth = Math.max(1, Math.round(w * backdropScale));
+        const backdropHeight = Math.max(1, Math.round(h * backdropScale));
+        this.backdropSize.value.set(backdropWidth, backdropHeight);
+        this.backdropTarget.setSize(backdropWidth, backdropHeight);
+        const previousTarget = this.renderer.getRenderTarget();
+        this.renderer.setRenderTarget(this.backdropTarget);
+        this.renderer.render(this.backdropScene, this.backdropCamera);
+        this.renderer.setRenderTarget(previousTarget);
         this.camera.aspect = w / h;
         // En celular no hay paneles a los lados: se acerca para que el gabinete llene la escena sin cortarse.
         this.camera.zoom =
@@ -527,6 +723,7 @@ export class PcScene {
     }
 
     destroy(): void {
+        this.cancelBatch(false);
         this.destroyed = true;
         this.renderer.setAnimationLoop(null);
         window.removeEventListener('build-lab:loaded', this.onLoaded);
@@ -550,7 +747,8 @@ export class PcScene {
         this.hubMap.dispose();
         this.bladeGeo.forEach((g) => g.dispose());
         this.environment?.dispose();
-        this.reflector?.dispose();
+        this.dispose(this.backdropScene);
+        this.backdropTarget.dispose();
         this.textures.forEach((texture) => texture.dispose());
         this.composer?.passes.forEach((pass) => pass.dispose());
         this.composer?.dispose();
@@ -583,7 +781,7 @@ export class PcScene {
             light.intensity =
                 power *
                 (i === 0 ? 3.2 : 2.0) *
-                (0.86 + Math.sin(t * 1.2) * 0.08);
+                (0.86 + Math.sin((this.opts.reduced ? 0 : t) * 1.2) * 0.08);
         }
         if (this.dof) {
             const focus =
@@ -594,11 +792,6 @@ export class PcScene {
                 : OVERVIEW.target;
             (this.dof.uniforms as Record<string, THREE.IUniform>).focus.value =
                 this.camera.position.distanceTo(target);
-        }
-
-        if (this.dust && !this.opts.reduced) {
-            this.dust.rotation.y = t * 0.012;
-            this.dust.position.y = Math.sin(t * 0.2) * 0.15;
         }
 
         // Reposo: vaivén lento si nadie toca la escena.
@@ -647,7 +840,10 @@ export class PcScene {
         });
 
         if (this.grain)
-            (this.grain.uniforms.uTime as { value: number }).value = t;
+            (this.grain.uniforms.uTime as { value: number }).value = this.opts
+                .reduced
+                ? 0
+                : t;
         this.controls.update();
         this.renderer.info.reset();
         if (this.composer) this.composer.render();
@@ -683,6 +879,7 @@ export class PcScene {
         this.performanceAt = performance.now() + 3000;
         if (
             this.opts.reduced ||
+            this.batchUsed ||
             this.lastInput ||
             this.focused ||
             !this.parts.size
@@ -745,7 +942,6 @@ export class PcScene {
                 this.degraded = true;
                 if (this.gtao) this.gtao.enabled = false;
                 if (this.dof) this.dof.enabled = false;
-                if (this.reflector) this.reflector.visible = false;
                 this.renderer.shadowMap.enabled = false;
                 const glass = this.m.glass as THREE.MeshPhysicalMaterial;
                 glass.transmission = 0;
@@ -775,7 +971,7 @@ export class PcScene {
                   ? 'adaptive'
                   : 'desktop',
             gtao: this.gtao?.enabled ?? false,
-            reflection: this.reflector?.visible ?? false,
+            reflection: false,
             dof: this.dof?.enabled ?? false,
             pixelRatio: this.renderer.getPixelRatio(),
         });
@@ -1003,123 +1199,112 @@ export class PcScene {
         this.scene.add(inner, under);
     }
 
+    /** El mismo cuadro dibuja el telón y la rejilla sobre el plano y = −2.55. */
     private floor(): void {
-        const y = -2.55;
-        if (!this.opts.lowPower) {
-            this.reflector = new Reflector(new THREE.PlaneGeometry(40, 40), {
-                clipBias: 0.003,
-                textureWidth: 512,
-                textureHeight: 512,
-                color: 0x38383c,
-            });
-            const reflectionMaterial = this.reflector
-                .material as THREE.ShaderMaterial;
-            reflectionMaterial.fragmentShader =
-                reflectionMaterial.fragmentShader.replace(
-                    'vec4 base = texture2DProj( tDiffuse, vUv );',
-                    `
-                vec4 base = vec4(0.0);
-                for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) {
-                    vec4 tap = vUv;
-                    tap.xy += vec2(float(x), float(y)) * 0.0038 * vUv.w;
-                    base += texture2DProj(tDiffuse, tap) / 25.0;
-                }
-            `,
-                );
-            this.reflector.rotation.x = -Math.PI / 2;
-            this.reflector.position.y = y - 0.01;
-            this.scene.add(this.reflector);
-        }
-        // Velo oscuro sobre el reflejo: piso de estudio brillante que se funde con el negro.
-        const veil = document.createElement('canvas');
-        veil.width = veil.height = 256;
-        const v = veil.getContext('2d')!;
-        const g = v.createRadialGradient(128, 128, 10, 128, 128, 128);
-        g.addColorStop(0, 'rgba(7,6,8,0.55)');
-        g.addColorStop(0.55, 'rgba(7,6,8,0.86)');
-        g.addColorStop(1, 'rgba(7,6,8,1)');
-        v.fillStyle = g;
-        v.fillRect(0, 0, 256, 256);
-        const floorMap = new THREE.CanvasTexture(veil);
-        floorMap.colorSpace = THREE.SRGBColorSpace;
-        const top = new THREE.Mesh(
-            new THREE.PlaneGeometry(40, 40),
-            new THREE.MeshStandardMaterial({
-                map: floorMap,
-                roughness: 0.75,
-                metalness: 0.08,
-                envMapIntensity: 0.05,
-                transparent: true,
+        const fog = this.scene.fog as THREE.FogExp2;
+        const studio = new THREE.Mesh(
+            new THREE.PlaneGeometry(2, 2),
+            new THREE.ShaderMaterial({
+                uniforms: {
+                    uBackdrop: { value: this.backdropTarget.texture },
+                    uProjectionInverse: {
+                        value: this.camera.projectionMatrixInverse,
+                    },
+                    uCameraWorld: { value: this.camera.matrixWorld },
+                    uRed: { value: RED },
+                    uFogColor: { value: fog.color },
+                    uFogDensity: { value: fog.density },
+                },
+                vertexShader: `
+                    uniform mat4 uProjectionInverse;
+                    uniform mat4 uCameraWorld;
+                    varying vec2 vUv;
+                    varying vec3 vRay;
+                    varying float vDepth;
+                    void main() {
+                        vUv = uv;
+                        vec4 view = uProjectionInverse * vec4(position.xy, 1.0, 1.0);
+                        vRay = mat3(uCameraWorld) * (view.xyz / view.w);
+                        vDepth = -view.z / view.w;
+                        gl_Position = vec4(position.xy, 0.99999, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform sampler2D uBackdrop;
+                    uniform vec3 uRed;
+                    uniform vec3 uFogColor;
+                    uniform float uFogDensity;
+                    varying vec2 vUv;
+                    varying vec3 vRay;
+                    varying float vDepth;
+                    void main() {
+                        vec3 color = texture2D(uBackdrop, vUv).rgb;
+                        float hit = (-2.55 - cameraPosition.y) / (abs(vRay.y) < 0.0001 ? 0.0001 : vRay.y);
+                        if (hit > 0.0) {
+                            vec2 floorPosition = cameraPosition.xz + vRay.xz * hit;
+                            float fade = 1.0 - smoothstep(3.0, 17.0, length(floorPosition));
+                            if (fade > 0.0) {
+                                vec2 grid = floorPosition / 0.8;
+                                vec2 footprint = max(fwidth(grid), vec2(0.0001));
+                                vec2 edge = abs(fract(grid - 0.5) - 0.5) / footprint;
+                                float line = 1.0 - smoothstep(0.35, 1.15, min(edge.x, edge.y));
+                                // Las líneas subpíxel desaparecen antes de formar moiré.
+                                line *= 1.0 - smoothstep(0.3, 0.9, max(footprint.x, footprint.y));
+                                float depth = vDepth * hit;
+                                float fog = 1.0 - exp(-uFogDensity * uFogDensity * depth * depth);
+                                vec3 floorColor = vec3(0.0035, 0.004, 0.005) + uRed * line * 0.045;
+                                color = mix(color, mix(floorColor, uFogColor, fog), fade * (1.0 - fog) * 0.65);
+                            }
+                        }
+                        gl_FragColor = vec4(color, 1.0);
+                    }
+                `,
                 depthWrite: false,
+                depthTest: false,
             }),
         );
-        top.rotation.x = -Math.PI / 2;
-        top.position.y = y;
-        this.scene.add(top);
-
-        const shadow = new THREE.Mesh(
-            new THREE.PlaneGeometry(40, 40),
-            new THREE.ShadowMaterial({ opacity: 0.55 }),
-        );
-        shadow.rotation.x = -Math.PI / 2;
-        shadow.position.y = y + 0.002;
-        shadow.receiveShadow = true;
-        this.scene.add(shadow);
-
-        const contact = document.createElement('canvas');
-        contact.width = contact.height = 128;
-        const ctx = contact.getContext('2d')!;
-        const falloff = ctx.createRadialGradient(64, 64, 12, 64, 64, 64);
-        falloff.addColorStop(0, 'rgba(0,0,0,0.65)');
-        falloff.addColorStop(1, 'rgba(0,0,0,0)');
-        ctx.fillStyle = falloff;
-        ctx.fillRect(0, 0, 128, 128);
-        const tex = new THREE.CanvasTexture(contact);
-        const mat = new THREE.MeshBasicMaterial({
-            map: tex,
-            transparent: true,
-            depthWrite: false,
-        });
-        const patch = new THREE.Mesh(new THREE.PlaneGeometry(7, 4.4), mat);
-        patch.rotation.x = -Math.PI / 2;
-        patch.position.y = y + 0.005;
-        this.scene.add(patch);
+        studio.frustumCulled = false;
+        studio.renderOrder = -1000;
+        this.studio.add(studio);
     }
 
     private atmosphere(): void {
-        // Espacio: estrellas lejanas en una esfera alrededor y partículas cercanas flotando junto a la PC.
-        const count = this.opts.lowPower ? 220 : 900;
-        const pos = new Float32Array(count * 3);
-        const dir = new THREE.Vector3();
-        for (let i = 0; i < count; i++) {
-            if (i % 4 === 0) {
-                pos.set(
-                    [
-                        (Math.random() - 0.5) * 11,
-                        -3.5 + Math.random() * 8,
-                        (Math.random() - 0.5) * 7,
-                    ],
-                    i * 3,
-                );
-            } else {
-                dir.randomDirection().multiplyScalar(14 + Math.random() * 30);
-                pos.set([dir.x, dir.y, dir.z], i * 3);
-            }
-        }
-        const geo = new THREE.BufferGeometry();
-        geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-        this.dust = new THREE.Points(
-            geo,
-            new THREE.PointsMaterial({
-                color: 0xffe4e0,
-                size: 0.05,
-                transparent: true,
-                opacity: 0.7,
+        const backdrop = new THREE.Mesh(
+            new THREE.PlaneGeometry(2, 2),
+            new THREE.ShaderMaterial({
+                uniforms: {
+                    uSize: this.backdropSize,
+                    uRed: { value: RED },
+                    uCharcoal: { value: new THREE.Color(0x191b20) },
+                },
+                vertexShader: `
+                    void main() {
+                        gl_Position = vec4(position.xy, 0.0, 1.0);
+                    }
+                `,
+                fragmentShader: `
+                    uniform vec2 uSize;
+                    uniform vec3 uRed;
+                    uniform vec3 uCharcoal;
+                    void main() {
+                        vec2 uv = gl_FragCoord.xy / uSize;
+                        vec2 p = uv - vec2(0.5, 0.46);
+                        p.x *= uSize.x / uSize.y;
+                        vec3 color = mix(vec3(0.0006), uCharcoal, 1.0 - uv.y);
+                        float halo = exp(-dot(p * vec2(1.2, 1.0), p * vec2(1.2, 1.0)) * 7.0);
+                        color += uRed * halo * 0.023;
+                        vec2 vignette = (uv - 0.5) * 1.35;
+                        color *= 1.0 - smoothstep(0.15, 0.82, dot(vignette, vignette)) * 0.7;
+                        float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+                        color += (noise - 0.5) / 2048.0;
+                        gl_FragColor = vec4(max(color, vec3(0.0)), 1.0);
+                    }
+                `,
                 depthWrite: false,
-                blending: THREE.AdditiveBlending,
             }),
         );
-        this.scene.add(this.dust);
+        backdrop.frustumCulled = false;
+        this.backdropScene.add(backdrop);
     }
 
     private postprocessing(): void {
@@ -1861,6 +2046,8 @@ export class PcScene {
 
     /** "Desde cero": sin piezas, sin el emblema ni el giro del final, y la cámara vuelve a entrar como al cargar. */
     reset(): void {
+        this.cancelBatch(false);
+        this.batchUsed = false;
         // Borrar de un Map mientras se recorre es seguro: las entradas borradas ya no se visitan.
         for (const slot of this.parts.keys()) this.setPart(slot, null);
         this.finale.splice(0).forEach((tween) => tween.kill());

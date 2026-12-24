@@ -10,8 +10,13 @@ import {
     X,
 } from '@lucide/vue';
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { toast } from 'vue-sonner';
+import { notify } from '@/portal/notify';
 import { firstError, http } from '@/lib/http';
+import { disableLeavingRow } from '@/composables/useEditableRows';
+import { useModal, useModalEntry, useModalRoute } from '@/composables/useModal';
+import ConfirmModal from '@/components/portal/modal/ConfirmModal.vue';
+import { reorder, deleteMethod as deleteImage } from '@/routes/admin/images';
+import { images as uploadImages } from '@/routes/admin/products';
 
 /** Fotos de un producto: arrastrar, elegir o pegar (Ctrl+V); se reducen en el navegador y suben sin recargar. */
 export type ProductImg = { id: number; path: string; sort: number };
@@ -25,7 +30,13 @@ type Pending = {
 };
 
 const props = defineProps<{ productId: number; images: ProductImg[] }>();
-const emit = defineEmits<{ change: [images: ProductImg[]] }>();
+const emit = defineEmits<{
+    change: [images: ProductImg[]];
+    busy: [value: boolean];
+    pending: [value: boolean];
+}>();
+const { open, isTop } = useModal();
+const { entry } = useModalEntry();
 
 const list = ref<ProductImg[]>([...props.images]);
 const pending = ref<Pending[]>([]);
@@ -33,7 +44,18 @@ const over = ref(false);
 const dragId = ref<number | null>(null);
 const picker = ref<HTMLInputElement | null>(null);
 let seq = 0;
-let running = false;
+const running = ref(false);
+const moving = ref(false);
+watch(
+    () => running.value || moving.value,
+    (busy) => emit('busy', busy),
+    { flush: 'sync' },
+);
+watch(
+    () => pending.value.length > 0,
+    (value) => emit('pending', value),
+    { flush: 'sync' },
+);
 
 watch(
     () => props.images,
@@ -88,7 +110,7 @@ function add(files: FileList | File[] | null) {
         /^image\/(jpeg|png|webp)$/.test(f.type),
     );
     if (files && images.length < Array.from(files).length) {
-        toast.error('Solo se aceptan fotos JPG, PNG o WebP.');
+        notify.error('Solo se aceptan fotos JPG, PNG o WebP.');
     }
     for (const file of images) {
         pending.value.push({
@@ -104,8 +126,8 @@ function add(files: FileList | File[] | null) {
 }
 
 async function run() {
-    if (running) return;
-    running = true;
+    if (running.value || moving.value) return;
+    running.value = true;
     let item: Pending | undefined;
     while (
         (item = pending.value.find((p) => p.error === null && p.progress === 0))
@@ -116,11 +138,11 @@ async function run() {
         fd.append('images[]', await shrink(current.file));
         const res = await http<{ images: ProductImg[] }>(
             'POST',
-            `/admin/products/${props.productId}/images`,
+            uploadImages.url(props.productId),
             fd,
             (f) => (current.progress = Math.max(0.02, f * 0.95)),
         );
-        if (res.ok) {
+        if (res.ok && res.data) {
             URL.revokeObjectURL(current.preview);
             pending.value = pending.value.filter((p) => p.key !== current.key);
             set(res.data.images);
@@ -129,9 +151,9 @@ async function run() {
             current.progress = 0;
         }
     }
-    running = false;
+    running.value = false;
     if (!pending.value.length) {
-        toast.success('Fotos listas.');
+        notify.success('Fotos listas.');
     }
 }
 
@@ -148,35 +170,49 @@ function discard(item: Pending) {
 async function move(img: ProductImg, to: number) {
     const from = list.value.findIndex((i) => i.id === img.id);
     if (from < 0 || to < 0 || to >= list.value.length || from === to) return;
-    const next = [...list.value];
-    next.splice(to, 0, ...next.splice(from, 1));
-    const before = list.value;
-    set(next);
-    const res = await http<{ images: ProductImg[] }>(
-        'PATCH',
-        `/admin/images/${img.id}`,
-        { sort: to },
-    );
-    if (res.ok) {
-        set(res.data.images);
-    } else {
-        set(before);
-        toast.error(firstError(res.data, 'No se pudo reordenar.'));
+    if (moving.value || running.value) return;
+    moving.value = true;
+    try {
+        const res = await http<{ images: ProductImg[] }>(
+            'PATCH',
+            reorder.url(img.id),
+            { sort: to },
+        );
+        if (res.ok && res.data) set(res.data.images);
+        else notify.error(firstError(res.data, 'No se pudo reordenar.'));
+    } finally {
+        moving.value = false;
+        if (pending.value.some((item) => !item.error)) void run();
     }
 }
 
-async function remove(img: ProductImg) {
-    if (!confirm('¿Borrar esta foto?')) return;
-    const res = await http<{ images: ProductImg[] }>(
-        'DELETE',
-        `/admin/images/${img.id}`,
+function deletion(img: ProductImg) {
+    return {
+        title: '¿Borrar esta foto?',
+        description: 'Se eliminará del producto y de la tienda.',
+        size: 'small' as const,
+        component: ConfirmModal,
+        query: { borrarFoto: img.id },
+        props: {
+            label: 'Borrar foto',
+            danger: true,
+            action: () => http('DELETE', deleteImage.url(img.id)),
+        },
+        onSaved: ({ images }: { images: ProductImg[] }) => {
+            set(images);
+            notify.success('Foto borrada.');
+        },
+    };
+}
+useModalRoute((query) => {
+    const img = list.value.find(
+        (image) => String(image.id) === query.get('borrarFoto'),
     );
-    if (res.ok) {
-        set(res.data.images);
-        toast.success('Foto borrada.');
-    } else {
-        toast.error(firstError(res.data, 'No se pudo borrar la foto.'));
-    }
+    return img ? deletion(img) : undefined;
+});
+
+function remove(img: ProductImg, event: Event) {
+    if (!moving.value && !running.value) open(deletion(img), event);
 }
 
 function onDrop(e: DragEvent) {
@@ -199,6 +235,7 @@ function dropOn(target: ProductImg) {
 
 /** Pegar una imagen copiada (por ejemplo, del sitio del fabricante) en cualquier parte mientras el editor está abierto. */
 function onPaste(e: ClipboardEvent) {
+    if (entry && !isTop(entry)) return;
     const files = Array.from(e.clipboardData?.files ?? []).filter((f) =>
         f.type.startsWith('image/'),
     );
@@ -251,13 +288,17 @@ onBeforeUnmount(() => {
             "
         />
 
-        <ul
-            v-if="list.length || pending.length"
-            class="grid grid-cols-3 gap-2 sm:grid-cols-4"
+        <TransitionGroup
+            tag="ul"
+            name="portal-record"
+            data-photo-list
+            class="grid grid-cols-3 gap-2 empty:hidden sm:grid-cols-4"
+            @before-leave="disableLeavingRow"
         >
             <li
                 v-for="(img, index) in list"
                 :key="img.id"
+                data-photo-item
                 draggable="true"
                 class="group relative aspect-square overflow-hidden rounded-lg border bg-muted"
                 :class="dragId === img.id ? 'opacity-40' : ''"
@@ -269,6 +310,8 @@ onBeforeUnmount(() => {
                 <img
                     :src="`/uploads/${img.path}`"
                     alt=""
+                    width="160"
+                    height="160"
                     class="size-full object-cover"
                     loading="lazy"
                 />
@@ -278,6 +321,7 @@ onBeforeUnmount(() => {
                     >Principal</span
                 >
                 <div
+                    data-photo-controls
                     class="absolute inset-x-0 bottom-0 flex justify-between bg-gradient-to-t from-black/70 to-transparent p-1 opacity-100 transition sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100"
                 >
                     <span class="flex gap-0.5">
@@ -314,7 +358,8 @@ onBeforeUnmount(() => {
                         type="button"
                         class="rounded p-1 text-white hover:bg-red-500/80"
                         aria-label="Borrar foto"
-                        @click="remove(img)"
+                        :disabled="running || moving"
+                        @click="remove(img, $event)"
                     >
                         <Trash2 class="size-4" />
                     </button>
@@ -322,12 +367,14 @@ onBeforeUnmount(() => {
             </li>
             <li
                 v-for="item in pending"
-                :key="item.key"
+                :key="`pendiente-${item.key}`"
                 class="relative aspect-square overflow-hidden rounded-lg border bg-muted"
             >
                 <img
                     :src="item.preview"
                     alt=""
+                    width="160"
+                    height="160"
                     class="size-full object-cover"
                     :class="item.error ? 'opacity-30' : 'opacity-60'"
                 />
@@ -336,9 +383,9 @@ onBeforeUnmount(() => {
                     class="absolute inset-x-2 bottom-2 h-1.5 overflow-hidden rounded-full bg-black/40"
                 >
                     <div
-                        class="h-full rounded-full bg-primary transition-[width]"
+                        class="h-full origin-left rounded-full bg-primary transition-transform duration-200"
                         :style="{
-                            width: `${Math.round(item.progress * 100)}%`,
+                            transform: `scaleX(${item.progress})`,
                         }"
                     />
                 </div>
@@ -371,7 +418,7 @@ onBeforeUnmount(() => {
                     </span>
                 </div>
             </li>
-        </ul>
+        </TransitionGroup>
         <p v-if="list.length > 1" class="text-xs text-muted-foreground">
             Arrastra para ordenar; la primera es la que se ve en la tienda.
         </p>

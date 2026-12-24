@@ -5,10 +5,13 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\PendingSpecsRequest;
 use App\Models\Product;
+use App\Models\Setting;
 use App\Support\BuilderSpecs;
 use App\Support\BuildReviewer;
+use App\Support\Hardware\IcecatCoverage;
 use App\Support\PendingSpecs;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
@@ -26,10 +29,41 @@ class PendingSpecsController extends Controller
             ->with(['category', 'brand', 'images'])->orderByDesc('is_published')->orderByRaw('(stock + stock_24h) desc')->orderBy('name')->orderBy('id');
 
         return Inertia::render('admin/PendingSpecs', [
+            'icecatLastRun' => $this->lastIcecatRun(),
+            'photoCoverage' => IcecatCoverage::latest(),
+            'coverageColumns' => IcecatCoverage::COLUMNS,
             'products' => $query->paginate(25)->withQueryString()->through(PendingSpecs::row(...)),
             'slots' => PendingSpecs::SLOTS, 'counts' => $counts, 'schema' => BuilderSpecs::fields($slot),
             'filters' => ['slot' => $slot, 'search' => $search, 'in_stock' => $request->boolean('in_stock')],
         ]);
+    }
+
+    public function coverage()
+    {
+        $report = IcecatCoverage::latest();
+        abort_if($report === null, 404, 'Aún no hay un reporte de cobertura de fotos.');
+
+        return response()->streamDownload(function () use ($report) {
+            $file = fopen('php://output', 'wb');
+            fwrite($file, "\xEF\xBB\xBF");
+            fputcsv($file, array_values(IcecatCoverage::COLUMNS), escape: '');
+            foreach ($report['rows'] as $row) {
+                if (preg_match('/^(?:\s*[=+@-]|[\t\r\n])/u', $row['brand'])) {
+                    $row['brand'] = "'".$row['brand'];
+                }
+                fputcsv($file, IcecatCoverage::values($row), escape: '');
+            }
+            fclose($file);
+        }, 'cobertura-fotos-icecat.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    private function lastIcecatRun(): ?array
+    {
+        $run = json_decode(Setting::whereKey('icecat_last_run')->value('value') ?? 'null', true);
+
+        return is_array($run) && isset($run['date'])
+            ? [...$run, 'ago' => Carbon::parse($run['date'])->locale('es_MX')->diffForHumans()]
+            : null;
     }
 
     public function update(PendingSpecsRequest $request, Product $product)

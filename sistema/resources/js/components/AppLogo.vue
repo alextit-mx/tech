@@ -16,6 +16,6 @@ const page = usePage();
         class="ml-1 grid flex-1 gap-0.5 text-left text-sm group-data-[collapsible=icon]:hidden"
     >
         <span class="truncate leading-tight font-semibold">Tech Computer</span>
-        <span class="text-xs text-muted-foreground">Portal del personal</span>
+        <span class="text-xs text-muted-foreground">Panel de control</span>
     </div>
 </template>

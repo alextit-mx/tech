@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Cache;
 
 class ProductImage extends Model
 {
+    protected $touches = ['product'];
+
     protected $fillable = ['product_id', 'path', 'sort'];
 
     protected function casts(): array

@@ -1,54 +1,52 @@
 <script setup lang="ts">
-import { Input } from '@/components/ui/input';
-import { Button } from '@/components/ui/button';
-import { Head, router, useForm } from '@inertiajs/vue3';
-const props = defineProps<{ brands: any[] }>();
-const form = useForm({ name: '', slug: '' });
-function update(b: any) {
-    router.patch(
-        `/admin/brands/${b.id}`,
-        { name: b.name, slug: b.slug },
-        { preserveScroll: true },
-    );
-}
-function save() {
-    form.post('/admin/brands', { onSuccess: () => form.reset() });
-}
+import { Head } from '@inertiajs/vue3';
+import RecordList from '@/components/portal/RecordList.vue';
+import { useRecordModals } from '@/composables/useRecordModals';
+import { store, update } from '@/routes/admin/brands';
+
+type Brand = { id: number; name: string; slug: string; products_count: number };
+const props = defineProps<{ brands: Brand[] }>();
+const { create, edit, view, changed } = useRecordModals({
+    prop: 'brands',
+    rows: () => props.brands,
+    create: store.url(),
+    update: (id) => update.url(id),
+    titles: ['Nueva marca', 'Editar marca', 'Detalle de marca'],
+    saved: 'Guardar marca',
+    initial: (row) => ({ name: row?.name ?? '', slug: row?.slug ?? '' }),
+    fields: () => [
+        { name: 'name', label: 'Nombre de marca' },
+        {
+            name: 'slug',
+            label: 'Dirección (slug)',
+            hint: 'Se genera con el nombre si lo dejas vacío.',
+        },
+    ],
+    details: (row) => ({
+        fields: [
+            { label: 'Nombre', value: row.name },
+            { label: 'Dirección (slug)', value: row.slug },
+            { label: 'Productos', value: row.products_count },
+        ],
+    }),
+});
 </script>
+
 <template>
     <Head title="Marcas" />
-    <section class="p-6">
-        <h1 class="mb-5 text-3xl font-bold">Marcas</h1>
-        <form class="mb-6 flex gap-2" @submit.prevent="save">
-            <Input
-                aria-label="Nombre de marca"
-                v-model="form.name"
-                required
-                placeholder="Nombre de marca"
-                class="rounded border p-2"
-            /><Button class="rounded bg-primary px-4 text-primary-foreground">
-                Agregar marca
-            </Button>
-        </form>
-        <ul class="divide-y rounded border">
-            <li
-                v-for="b in brands"
-                class="flex items-center justify-between gap-3 p-3"
-            >
-                <Input
-                    v-model="b.name"
-                    class="rounded border px-2 py-1"
-                /><Button
-                    variant="outline"
-                    class="rounded border px-2"
-                    @click="update(b)"
-                >
-                    Guardar</Button
-                ><span
-                    class="w-24 shrink-0 text-right text-sm text-muted-foreground"
-                    >{{ b.products_count }} productos</span
-                >
-            </li>
-        </ul>
-    </section>
+    <RecordList
+        title="Marcas"
+        add="Nueva marca"
+        :rows="brands"
+        :columns="['Marca', 'Productos']"
+        :changed="changed"
+        @create="create"
+        @edit="edit"
+        @view="view"
+    >
+        <template #cells="{ row }">
+            <td class="font-semibold">{{ row.name }}</td>
+            <td>{{ row.products_count }}</td>
+        </template>
+    </RecordList>
 </template>

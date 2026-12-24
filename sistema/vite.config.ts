@@ -11,10 +11,13 @@ export default defineConfig({
         laravel({
             input: [
                 'resources/css/app.css',
+                'resources/css/pc-gamer.css',
+                'resources/css/pc-gamer-fonts.css',
                 'resources/js/app.ts',
                 // Sitio público (Blade): cada página carga solo lo suyo.
                 'resources/js/site/main.js',
                 'resources/js/site/pages/home.js',
+                'resources/js/site/pages/pc-gamer.js',
                 'resources/js/site/pages/cart.js',
                 'resources/js/builder/main.ts',
             ],

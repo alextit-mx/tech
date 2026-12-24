@@ -4,7 +4,7 @@ import { ref } from 'vue';
 import { Button } from '@/components/ui/button';
 
 const props = defineProps<{
-    type: 'site' | 'pdf' | 'icon';
+    type: 'site' | 'pdf' | 'icon' | 'ticket';
     title: string;
     usage: string;
     hint: string;
@@ -69,6 +69,11 @@ function restore() {
                         :src="url"
                         alt=""
                         class="max-h-full max-w-full object-contain"
+                        :class="
+                            type === 'ticket' && !custom
+                                ? 'contrast-200 grayscale'
+                                : ''
+                        "
                     />
                 </div>
                 <figcaption class="mt-1 text-xs text-muted-foreground">
@@ -83,6 +88,11 @@ function restore() {
                         :src="url"
                         alt=""
                         class="max-h-full max-w-full object-contain"
+                        :class="
+                            type === 'ticket' && !custom
+                                ? 'contrast-200 grayscale'
+                                : ''
+                        "
                     />
                 </div>
                 <figcaption class="mt-1 text-xs text-muted-foreground">

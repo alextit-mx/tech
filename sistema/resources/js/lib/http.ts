@@ -1,3 +1,5 @@
+import { reportNetworkError } from '@/portal/connection';
+
 /** Peticiones JSON al backend sin recargar la página (con la cookie XSRF de Laravel y progreso de subida). */
 export type HttpResult<T> = { ok: boolean; status: number; data: T };
 
@@ -22,7 +24,7 @@ export function firstError(
 }
 
 export function http<T = unknown>(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     url: string,
     body?: FormData | Record<string, unknown>,
     onProgress?: (fraction: number) => void,
@@ -50,12 +52,14 @@ export function http<T = unknown>(
                 data: data as T,
             });
         };
-        xhr.onerror = () =>
+        xhr.onerror = () => {
+            reportNetworkError();
             resolve({
                 ok: false,
                 status: 0,
                 data: { message: 'Sin conexión con el servidor.' } as T,
             });
+        };
         if (body instanceof FormData || body === undefined) {
             xhr.send(body ?? null);
         } else {

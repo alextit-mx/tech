@@ -1,0 +1,304 @@
+/*
+ * Lanzador del asistente: el personaje (tarjeta de video con cara) y su globo de pensamiento.
+ * Ligero: el panel del chat y su CSS se descargan al abrirlo. Imágenes en public/img/avatar
+ * (generadas con resources/img-src/avatar-build.php); posiciones en % de la imagen original de 1254 px.
+ */
+.assistant-dock {
+    position: fixed;
+    right: max(18px, env(safe-area-inset-right));
+    bottom: max(14px, env(safe-area-inset-bottom));
+    z-index: 180;
+}
+/* Que el personaje nunca tape lo último del pie (p. ej. "Acceso del personal"). */
+body:has(.assistant-dock) .site-footer {
+    padding-bottom: 170px;
+}
+.assistant-open .assistant-dock {
+    opacity: 0;
+    pointer-events: none;
+}
+
+/* ---------- Personaje ---------- */
+.assistant-fab.assistant-avatar {
+    --size: 132px;
+    position: relative;
+    display: block;
+    width: var(--size);
+    height: var(--size);
+    padding: 0;
+    color: inherit;
+    background: none;
+    border: 0;
+    border-radius: 50%;
+    cursor: pointer;
+    perspective: 600px;
+    touch-action: manipulation;
+}
+.assistant-fab.assistant-avatar:focus-visible {
+    outline: 2px solid var(--paper);
+    outline-offset: 2px;
+}
+.assistant-avatar > span {
+    position: absolute;
+    pointer-events: none;
+}
+.assistant-avatar-shadow {
+    left: 24%;
+    right: 24%;
+    bottom: 0;
+    height: 9%;
+    border-radius: 50%;
+    background: radial-gradient(closest-side, rgb(0 0 0 / 60%), transparent);
+    animation: avatar-shadow 3.2s ease-in-out infinite alternate;
+}
+.assistant-avatar-float {
+    inset: 0;
+    animation: avatar-float 3.2s ease-in-out infinite alternate;
+}
+.assistant-avatar-float > span,
+.assistant-avatar-spin,
+.assistant-avatar-face {
+    position: absolute;
+    inset: 0;
+    transform-style: preserve-3d;
+}
+/*
+ * Se inclina hacia el cursor (main.js pone --rx y --ry) y va reflejado (scaleX(-1)) para mirar hacia el centro de
+ * la pantalla, no hacia la orilla. El reflejo se aplica primero, así la inclinación sigue al cursor sin invertirse.
+ */
+.assistant-avatar-tilt {
+    transform: rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) scaleX(-1);
+    transition: transform 300ms var(--ease);
+}
+.assistant-avatar-spin {
+    transition: transform 260ms var(--ease);
+}
+.assistant-avatar-face {
+    backface-visibility: hidden;
+    -webkit-backface-visibility: hidden;
+}
+.assistant-avatar-face.is-back {
+    transform: rotateY(180deg);
+}
+.assistant-avatar-face > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    filter: drop-shadow(0 6px 12px rgb(0 0 0 / 55%));
+}
+.assistant-avatar-face > .assistant-avatar-fan {
+    inset: auto;
+    width: 28.71%;
+    height: 28.71%;
+    left: calc(37.56% - 14.355%);
+    top: calc(42.82% - 14.355%);
+    filter: none;
+    animation: avatar-fan 1.1s linear infinite;
+}
+.assistant-avatar-face > .assistant-avatar-fan.is-b {
+    width: 24.24%;
+    height: 24.24%;
+    left: calc(72.49% - 12.12%);
+    top: calc(45.06% - 12.12%);
+    animation-duration: 0.95s;
+}
+/* Brillo de los ojos (x 560–850, y 285–365 de 1254). */
+.assistant-avatar-eyes {
+    position: absolute;
+    left: 43%;
+    top: 20%;
+    width: 26%;
+    height: 12%;
+    border-radius: 50%;
+    background: radial-gradient(
+        closest-side,
+        rgb(255 225 215 / 75%),
+        rgb(255 40 30 / 30%) 55%,
+        transparent
+    );
+    mix-blend-mode: screen;
+    animation: avatar-eyes 2.6s ease-in-out infinite;
+}
+@media (hover: hover) and (pointer: fine) {
+    .assistant-avatar:hover .assistant-avatar-spin {
+        transform: translateY(-5%) scale(1.06);
+    }
+    .assistant-avatar:hover .assistant-avatar-fan {
+        animation-duration: 0.4s;
+    }
+}
+.assistant-avatar.is-spinning .assistant-avatar-spin {
+    animation: avatar-spin 0.9s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+/* Mientras el chat responde, los ventiladores aceleran. */
+.assistant-thinking .assistant-avatar-fan {
+    animation-duration: 0.25s;
+}
+
+/* ---------- Globo de pensamiento ---------- */
+.assistant-thought {
+    position: absolute;
+    z-index: 1; /* las burbujitas pasan por encima del personaje */
+    right: 34px; /* con el personaje reflejado, la cabeza queda hacia este lado */
+    bottom: calc(100% - 10px);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    pointer-events: none;
+}
+.assistant-thought.is-visible {
+    pointer-events: auto;
+}
+/* Burbujitas que suben de la cabeza a la nube, como en las caricaturas. */
+.assistant-thought-dot {
+    position: absolute;
+    border-radius: 50%;
+    background: var(--ink-2);
+    border: 1px solid color-mix(in srgb, var(--red) 60%, var(--line-strong));
+    box-shadow: 0 0 10px color-mix(in srgb, var(--red) 35%, transparent);
+    opacity: 0;
+    transform: scale(0.3);
+    transition:
+        opacity 200ms ease,
+        transform 320ms cubic-bezier(0.2, 0.9, 0.3, 1.4);
+}
+.assistant-thought-dot.is-small {
+    right: 22px;
+    bottom: -2px;
+    width: 9px;
+    height: 9px;
+}
+.assistant-thought-dot.is-big {
+    right: 34px;
+    bottom: 12px;
+    width: 15px;
+    height: 15px;
+    transition-delay: 120ms;
+}
+.assistant-thought-cloud {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 32px;
+    padding: 11px 18px 11px 14px;
+    color: var(--paper);
+    font: 600 14px/1.2 var(--body);
+    white-space: nowrap;
+    background:
+        radial-gradient(
+            ellipse at 20% 0,
+            color-mix(in srgb, var(--red) 22%, transparent),
+            transparent 70%
+        ),
+        var(--ink-2);
+    border: 1px solid color-mix(in srgb, var(--red) 60%, var(--line-strong));
+    border-radius: 24px;
+    box-shadow:
+        0 14px 30px rgb(0 0 0 / 50%),
+        0 0 22px color-mix(in srgb, var(--red) 30%, transparent);
+    cursor: pointer;
+    opacity: 0;
+    transform: translateY(10px) scale(0.55);
+    transform-origin: 85% 100%;
+    transition:
+        opacity 260ms ease 220ms,
+        transform 480ms cubic-bezier(0.2, 0.9, 0.3, 1.25) 220ms;
+}
+.assistant-thought-cloud:hover {
+    border-color: var(--red);
+}
+.assistant-thought-online {
+    flex-shrink: 0;
+    width: 8px;
+    height: 8px;
+    background: var(--ok);
+    border-radius: 50%;
+    animation: avatar-online 2s ease-out infinite;
+}
+.assistant-thought.is-visible .assistant-thought-dot {
+    opacity: 1;
+    transform: scale(1);
+}
+.assistant-thought.is-visible .assistant-thought-cloud {
+    opacity: 1;
+    transform: none;
+    animation: thought-float 2.4s ease-in-out 700ms infinite alternate;
+}
+/* Al ocultarse, primero la nube y al final las burbujitas (al revés de como salen). */
+.assistant-thought:not(.is-visible) .assistant-thought-cloud {
+    transition-delay: 0ms;
+}
+.assistant-thought:not(.is-visible) .assistant-thought-dot.is-small {
+    transition-delay: 260ms;
+}
+.assistant-thought:not(.is-visible) .assistant-thought-dot.is-big {
+    transition-delay: 160ms;
+}
+
+@media (max-width: 640px) {
+    .assistant-fab.assistant-avatar {
+        --size: 108px;
+    }
+    .assistant-thought-cloud {
+        font-size: 13px;
+    }
+    body:has(.assistant-dock) .site-footer {
+        padding-bottom: 140px;
+    }
+}
+
+@keyframes avatar-float {
+    to {
+        transform: translateY(-6%);
+    }
+}
+@keyframes avatar-shadow {
+    to {
+        opacity: 0.5;
+        transform: scaleX(0.78);
+    }
+}
+@keyframes avatar-fan {
+    to {
+        transform: rotate(360deg);
+    }
+}
+@keyframes avatar-eyes {
+    0%,
+    100% {
+        opacity: 0.3;
+    }
+    50% {
+        opacity: 0.95;
+    }
+}
+@keyframes avatar-spin {
+    to {
+        transform: rotateY(360deg);
+    }
+}
+@keyframes avatar-online {
+    from {
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent);
+    }
+    to {
+        box-shadow: 0 0 0 8px transparent;
+    }
+}
+@keyframes thought-float {
+    to {
+        transform: translateY(-4px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .assistant-avatar *,
+    .assistant-thought * {
+        animation: none !important;
+        transition: none !important;
+    }
+    .assistant-avatar-tilt {
+        transform: scaleX(-1);
+    }
+}

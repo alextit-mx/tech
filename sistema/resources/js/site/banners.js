@@ -23,6 +23,8 @@ if (root) {
     root.querySelector("[data-banners-prev]")?.addEventListener("click", () => select(index - 1));
     root.querySelector("[data-banners-next]")?.addEventListener("click", () => select(index + 1));
     dots.forEach((dot, i) => dot.addEventListener("click", () => select(i)));
+    // Mientras se escucha el video de un banner (ads.js), el carrusel no avanza.
+    root.addEventListener("ad-sound", (event) => autoplay.hold("sound", event.detail));
 
     let start = null;
     root.addEventListener("pointerdown", (e) => {

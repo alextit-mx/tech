@@ -139,6 +139,85 @@ class IcecatSpecs
         return ['specs' => $specs, 'spec_sources' => $sources, 'spec_conflicts' => array_values($conflicts)];
     }
 
+    /** Ficha comercial sin claves de compatibilidad; reemplaza solo las filas de Icecat. */
+    public static function generic(Product $product, array $data): array
+    {
+        $candidates = [];
+        $order = 0;
+        foreach ($data['FeaturesGroups'] ?? [] as $group) {
+            $groupName = self::key($group['FeatureGroup']['Name']['Value'] ?? '');
+            foreach ($group['Features'] ?? [] as $feature) {
+                $name = self::text($feature['Feature']['Name']['Value'] ?? null);
+                $value = self::text($feature['PresentationValue'] ?? $feature['Value'] ?? null);
+                if ($name === '' || $value === '' || in_array(self::key($value), ['-', 'n/a', 'no disponible'], true)) {
+                    continue;
+                }
+                $key = self::key($name);
+                $priority = in_array($feature['IsMainFeature'] ?? false, [true, 1, '1', 'Yes'], true)
+                    || ($feature['Mandatory'] ?? '0') === '1'
+                    || preg_match('/tipo de producto|tecnologia|capacidad|resolucion|diagonal|interfaz|velocidad|conectividad|rendimiento|procesador|memoria|compatibilidad/', $key) ? 0 : 1;
+                if (preg_match('/embalaje|empaque|logistica|sostenibilidad|certificado/', $groupName)) {
+                    $priority = 3;
+                } elseif (preg_match('/^(?:ancho|altura|profundidad|peso)(?:$| \()/', $key)) {
+                    $priority = 2;
+                }
+                $candidates[$key] ??= ['name' => $name, 'value' => $value, 'priority' => $priority, 'order' => $order++];
+            }
+        }
+        uasort($candidates, fn ($a, $b) => [$a['priority'], $a['order']] <=> [$b['priority'], $b['order']]);
+        $specs = $sources = $names = [];
+        foreach ($product->specs ?? [] as $index => $row) {
+            if (($product->spec_sources[$index] ?? null) !== 'icecat') {
+                if (is_array($row) && isset($row['name'])) {
+                    $names[self::key($row['name'])] = true;
+                }
+                if (isset($product->spec_sources[$index])) {
+                    $sources[count($specs)] = $product->spec_sources[$index];
+                }
+                $specs[] = $row;
+            }
+        }
+        foreach ($candidates as $key => $row) {
+            if (count($specs) >= 14) {
+                break;
+            }
+            if (! isset($names[$key])) {
+                $names[$key] = true;
+                $sources[count($specs)] = 'icecat';
+                $specs[] = ['name' => $row['name'], 'value' => $row['value']];
+            }
+        }
+        $result = ['specs' => $specs, 'spec_sources' => $sources];
+        $info = $data['GeneralInfo'] ?? [];
+        foreach ([
+            'short_description' => $info['SummaryDescription']['ShortSummaryDescription'] ?? null,
+            'description' => $info['Description']['LongDesc'] ?? $info['SummaryDescription']['LongSummaryDescription'] ?? null,
+        ] as $field => $value) {
+            if (blank($product->$field) && ($product->spec_sources[$field] ?? null) !== 'manual' && ($text = self::text($value)) !== '') {
+                $result[$field] = $field === 'short_description' ? mb_substr($text, 0, 255) : $text;
+                $result['spec_sources'][$field] = 'icecat';
+            }
+        }
+        foreach (['short_description', 'description'] as $field) {
+            if (isset($product->spec_sources[$field]) && ! isset($result['spec_sources'][$field])) {
+                $result['spec_sources'][$field] = $product->spec_sources[$field];
+            }
+        }
+
+        return $result;
+    }
+
+    private static function text(mixed $value): string
+    {
+        if (! is_scalar($value)) {
+            return '';
+        }
+        $text = html_entity_decode((string) $value, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $text = preg_replace('/<(?:br\s*\/?|\/(?:p|li|div))>/i', ' ', $text);
+
+        return trim(preg_replace('/\s+/u', ' ', strip_tags($text)));
+    }
+
     private static function key(string $value): string
     {
         return Str::lower(Str::ascii(trim($value)));

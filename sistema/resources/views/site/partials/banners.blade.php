@@ -1,17 +1,28 @@
-{{-- El título reutiliza la descripción administrada en Portal → Banners. --}}
 @if ($banners->isNotEmpty())
-    <section class="banners" aria-roledescription="carrusel" aria-label="Promociones" data-banners data-autoplay-interval="4500">
+    <section class="banners" aria-roledescription="carrusel" aria-label="Promociones" data-banners data-autoplay-interval="7000">
         <div class="banners-track">
             @foreach ($banners as $banner)
                 <figure class="banner {{ $loop->first ? 'is-active' : '' }} {{ $banner->image_mobile_url ? 'has-mobile' : '' }}" aria-roledescription="diapositiva" aria-label="{{ $loop->iteration }} de {{ $loop->count }}" @unless ($loop->first) aria-hidden="true" @endunless>
-                    <picture>
-                        @if ($banner->image_mobile_url)<source media="(max-width: 640px)" srcset="{{ $banner->image_mobile_url }}" />@endif
-                        <img src="{{ $banner->image_url }}" alt="{{ $banner->alt }}" width="2400" height="800" @unless ($loop->first) loading="lazy" @else fetchpriority="high" @endunless />
-                    </picture>
+                    <span class="ad-media">
+                        @if ($banner->image_url)
+                            <picture>
+                                @if ($banner->image_mobile_url)<source media="(max-width: 640px)" srcset="{{ $banner->image_mobile_url }}" />@endif
+                                <img src="{{ $banner->image_url }}" alt="{{ $banner->alt }}" width="2400" height="800" @unless ($loop->first) loading="lazy" @else fetchpriority="high" @endunless />
+                            </picture>
+                        @endif
+                        @if ($banner->video_url)
+                            @include('site.partials.ad-video', ['src' => $banner->video_url, 'type' => $banner->video_type, 'solo' => ! $banner->image_url, 'label' => $banner->alt])
+                            @include('site.partials.ad-video-controls')
+                        @endif
+                    </span>
                     <figcaption class="banner-copy">
-                        <p class="silk">Tech Computer / Selección gamer</p>
-                        <h2>{{ $banner->alt }}</h2>
-                        <a class="btn btn-primary" href="{{ $banner->link ?: '#q-shop' }}" @unless ($loop->first) tabindex="-1" @endunless>{{ $banner->link ? 'Ver promoción' : 'Explorar catálogo' }} <span aria-hidden="true">↗</span></a>
+                        @if ($banner->show_text)
+                            <p class="silk">Tech Computer / Selección gamer</p>
+                            <h2>{{ $banner->alt }}</h2>
+                        @endif
+                        @if ($banner->link)
+                            <a class="btn btn-primary" href="{{ $banner->link }}" @unless ($loop->first) tabindex="-1" @endunless>Ver promoción <span aria-hidden="true">↗</span></a>
+                        @endif
                     </figcaption>
                 </figure>
             @endforeach

@@ -27,7 +27,7 @@ class ImportProducts extends Command
     protected $description = 'Importa la lista de precios (CSV) a productos y tienda en línea';
 
     /** Categorías que la lista necesita y el árbol inicial no trae: slug => [nombre, slug del padre]. */
-    private const NEW_CATEGORIES = [
+    public const NEW_CATEGORIES = [
         'computadoras' => ['Computadoras', null],
         'laptops' => ['Laptops', 'computadoras'],
         'tablets' => ['Tablets', 'computadoras'],

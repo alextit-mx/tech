@@ -120,13 +120,16 @@ class QuoteTest extends TestCase
         $quote = Quote::firstOrFail();
         $this->assertSame('500.00', $quote->items->first()->unit_cost);
         $this->actingAs($seller)->get("/admin/quotes/{$quote->id}/edit")
-            ->assertInertia(fn (Assert $page) => $page->component('admin/QuoteEditor')->where('margin', null));
+            ->assertOk()->assertInertia(fn (Assert $page) => $page->component('admin/QuoteEditor')
+            ->where('quote.id', $quote->id)->where('margin', null)->missing('quote.items.0.unit_cost'));
+        $this->getJson("/admin/quotes/{$quote->id}/edit")
+            ->assertOk()->assertJsonPath('margin', null)->assertJsonMissingPath('quote.items.0.unit_cost');
         $this->actingAs($seller)->get('/admin')
             ->assertInertia(fn (Assert $page) => $page->component('Dashboard')->where('margin', null));
 
         $owner = User::factory()->create(['role' => 'owner']);
-        $this->actingAs($owner)->get("/admin/quotes/{$quote->id}/edit")
-            ->assertInertia(fn (Assert $page) => $page->where('margin', fn ($m) => abs($m - 0.5) < 0.001));
+        $this->actingAs($owner)->getJson("/admin/quotes/{$quote->id}/edit")
+            ->assertOk()->assertJsonPath('margin', fn ($margin) => abs($margin - 0.5) < 0.001);
     }
 
     public function test_web_quote_can_be_taken_by_a_seller(): void

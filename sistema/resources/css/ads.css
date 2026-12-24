@@ -1,0 +1,222 @@
+/* Publicidad: franja antes del pie de página y ventana al entrar (lenguaje HUD del sitio). */
+
+/* ---------- Franja antes del pie ---------- */
+.ad-strip {
+    position: relative;
+    display: grid;
+    margin: clamp(28px, 4vw, 48px) var(--gutter, 20px);
+    overflow: hidden;
+    background: var(--ink-2);
+    box-shadow: inset 0 0 0 1px var(--line);
+    clip-path: polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 16px 100%, 0 calc(100% - 16px));
+}
+.ad-slide {
+    grid-area: 1 / 1;
+    margin: 0;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.7s var(--ease, ease), visibility 0.7s;
+}
+.ad-slide.is-active { opacity: 1; visibility: visible; }
+.ad-slide a { display: block; }
+/* height: auto para que el alto del atributo (reserva espacio, sin saltos) no gane al aspect-ratio. */
+.ad-slide img { display: block; width: 100%; height: auto; aspect-ratio: 6 / 1; object-fit: cover; }
+.ad-strip-tag {
+    position: absolute;
+    z-index: 1;
+    top: 10px;
+    left: 12px;
+    padding: 2px 8px;
+    font: 600 0.68rem/1.6 "Chakra Petch", sans-serif;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--paper);
+    background: color-mix(in srgb, var(--ink) 72%, transparent);
+    border: 1px solid color-mix(in srgb, var(--red) 45%, transparent);
+    pointer-events: none;
+}
+.ad-strip-dots {
+    position: absolute;
+    right: 14px;
+    bottom: 10px;
+    display: flex;
+    gap: 6px;
+}
+.ad-strip-dots i {
+    width: 18px;
+    height: 3px;
+    background: color-mix(in srgb, var(--paper) 35%, transparent);
+    transition: background 0.3s, width 0.3s;
+}
+.ad-strip-dots i.is-active { width: 28px; background: var(--red); box-shadow: 0 0 10px var(--red); }
+@media (max-width: 640px) {
+    .ad-strip { margin-inline: 12px; }
+    .ad-slide.has-mobile img { aspect-ratio: 2 / 1; }
+    .ad-slide:not(.has-mobile) img { aspect-ratio: 4 / 1; }
+}
+
+/* ---------- Ventana al entrar ---------- */
+.ad-pop {
+    position: fixed;
+    z-index: 70;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 20px;
+    background: rgb(4 4 6 / 0%);
+    transition: background 0.3s;
+}
+.ad-pop.is-open { background: rgb(4 4 6 / 55%); }
+/*
+ * IMPORTANTE: el `display` de arriba le gana al atributo `hidden` del navegador. Sin esto la capa invisible de la
+ * ventana se quedaba encima de toda la página al cerrarse y bloqueaba los clics. Además, mientras no está abierta
+ * (o se está cerrando) no recibe clics.
+ */
+.ad-pop[hidden],
+.ad-pop-timer[hidden],
+.ad-video-toggle[hidden],
+.ad-video-sound[hidden] { display: none !important; }
+.ad-pop:not(.is-open) { pointer-events: none; }
+.ad-pop-card {
+    position: relative;
+    width: min(440px, 100%);
+    max-height: min(82vh, 640px);
+    overflow: hidden;
+    background: var(--ink-2);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--red) 40%, var(--line)), 0 30px 80px -20px rgb(0 0 0 / 80%), 0 0 40px -10px color-mix(in srgb, var(--red) 45%, transparent);
+    clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 18px 100%, 0 calc(100% - 18px));
+    opacity: 0;
+    transform: translateY(14px) scale(0.98);
+    transition: opacity 0.32s var(--ease, ease), transform 0.32s var(--ease, ease);
+}
+.ad-pop.is-open .ad-pop-card { opacity: 1; transform: none; }
+/*
+ * Tamaño según la forma (--ratio = ancho/alto, lo pone ads.js): el ancho nunca hace que el alto pase del máximo.
+ * Horizontal (is-wide) puede llegar a 960 px; cuadrada o vertical, a 440 px.
+ */
+.ad-pop-card { width: min(var(--cap, 440px), 100%, calc(min(82vh, 640px) * var(--ratio, 1))); }
+.ad-pop-card.is-wide { --cap: 960px; }
+/* El cuadro del anuncio tiene la forma elegida; imagen y video caben completos (sin recortes). */
+.ad-pop-body .ad-media { position: relative; display: block; aspect-ratio: var(--ratio, 1); background: var(--ink); }
+.ad-pop-body .ad-media img,
+.ad-pop-body .ad-media .ad-video { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; object-fit: contain; }
+.ad-pop-body a { display: block; }
+.ad-pop-body img { display: block; width: 100%; height: auto; max-height: min(82vh, 640px); object-fit: contain; background: var(--ink); }
+.ad-pop-close {
+    position: absolute;
+    z-index: 1;
+    top: 8px;
+    right: 8px;
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    font-size: 1.4rem;
+    line-height: 1;
+    color: var(--paper);
+    background: color-mix(in srgb, var(--ink) 78%, transparent);
+    border: 1px solid var(--line-strong, var(--line));
+    border-radius: 50%;
+    cursor: pointer;
+}
+.ad-pop-close:hover, .ad-pop-close:focus-visible { border-color: var(--red); box-shadow: 0 0 12px color-mix(in srgb, var(--red) 60%, transparent); }
+/* Barra que se vacía: muestra cuánto falta para que se cierre sola (se pausa con el cursor encima). */
+.ad-pop-timer {
+    position: absolute;
+    left: 0;
+    bottom: 0;
+    height: 3px;
+    width: 100%;
+    background: var(--red);
+    box-shadow: 0 0 8px var(--red);
+    transform-origin: left;
+    animation: ad-pop-timer linear forwards paused;
+}
+@keyframes ad-pop-timer { to { transform: scaleX(0); } }
+
+/* En celular: tarjeta abajo que no tapa la página ni bloquea la navegación. */
+@media (max-width: 640px) {
+    .ad-pop { place-items: end center; padding: 0 10px calc(10px + env(safe-area-inset-bottom)); pointer-events: none; }
+    .ad-pop.is-open { background: transparent; }
+    /* Ancho según la forma, sin pasar de 42 % del alto de la pantalla. */
+    .ad-pop-card { width: min(380px, 100%, calc(42vh * var(--ratio, 1))); pointer-events: auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ad-slide, .ad-pop, .ad-pop-card { transition: none; }
+}
+
+/* ---------- Video encima de la imagen ---------- */
+.ad-slide { position: relative; }
+.ad-media { position: relative; display: block; }
+.ad-video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    background: transparent;
+    opacity: 0;
+    transition: opacity 0.5s ease;
+    pointer-events: none;
+}
+.ad-video.is-playing { opacity: 1; }
+/* Anuncio solo de video (sin imagen): el video ocupa su lugar y se ve desde el primer cuadro. */
+.ad-video.is-solo { position: relative; inset: auto; display: block; height: auto; opacity: 1; background: var(--ink); }
+.ad-slide .ad-video.is-solo { aspect-ratio: 6 / 1; }
+.banner .ad-video.is-solo { aspect-ratio: 3 / 1; }
+.ad-pop-body .ad-video.is-solo { max-height: min(82vh, 640px); object-fit: contain; }
+@media (max-width: 640px) {
+    .ad-slide .ad-video.is-solo { aspect-ratio: 4 / 1; }
+    .banner .ad-video.is-solo { aspect-ratio: 16 / 9; }
+    .ad-pop-body .ad-video.is-solo { max-height: 42vh; }
+}
+.ad-video-toggle {
+    position: absolute;
+    z-index: 2;
+    left: 12px;
+    bottom: 12px;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    font-size: 0.72rem;
+    color: var(--paper);
+    background: color-mix(in srgb, var(--ink) 72%, transparent);
+    border: 1px solid var(--line-strong, var(--line));
+    border-radius: 50%;
+    cursor: pointer;
+}
+.ad-video-toggle:hover, .ad-video-toggle:focus-visible { border-color: var(--red); }
+
+/* «Activar sonido»: los navegadores exigen un clic para el audio; el botón invita a darlo. */
+.ad-video-sound {
+    position: absolute;
+    z-index: 2;
+    right: 12px;
+    bottom: 14px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 12px 7px 10px;
+    font: 600 0.78rem/1 "Chakra Petch", sans-serif;
+    letter-spacing: 0.04em;
+    color: #fff;
+    background: color-mix(in srgb, var(--red) 82%, var(--ink));
+    border: 1px solid color-mix(in srgb, var(--red) 60%, #fff);
+    border-radius: 999px;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--red) 55%, transparent);
+    cursor: pointer;
+    animation: ad-sound-pulse 1.8s ease-out infinite;
+}
+.ad-video-sound .is-on { display: none; }
+.ad-video-sound.is-on { background: color-mix(in srgb, var(--ink) 75%, transparent); border-color: var(--line-strong, var(--line)); animation: none; }
+.ad-video-sound.is-on .is-on { display: block; }
+.ad-video-sound.is-on .is-off { display: none; }
+.ad-video-sound:hover, .ad-video-sound:focus-visible { filter: brightness(1.12); }
+/* En la franja y el carrusel va arriba a la derecha (abajo están los puntos). */
+.ad-slide .ad-video-sound, .banner .ad-video-sound { top: 12px; bottom: auto; }
+@keyframes ad-sound-pulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--red) 55%, transparent); }
+    70%, 100% { box-shadow: 0 0 0 12px transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .ad-video-sound { animation: none; } }

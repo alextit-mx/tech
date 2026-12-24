@@ -1,0 +1,65 @@
+/* La geometría del catálogo es la misma desde el primer pintado. */
+@media (min-width: 921px) {
+    .filter-disclosure::details-content {
+        content-visibility: visible;
+    }
+    .filter-disclosure:not([open]) > .filters {
+        display: grid;
+        content-visibility: visible;
+    }
+}
+.shop-layout > section[aria-label='Productos'] {
+    min-height: 480px;
+    min-width: 0;
+}
+.filter-disclosure > summary {
+    min-height: 58px;
+}
+.p-media {
+    aspect-ratio: 1;
+    flex-shrink: 0;
+}
+.p-media > img {
+    position: absolute;
+    inset: 0;
+}
+.emblem-poster {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+    mix-blend-mode: screen;
+    overflow: hidden;
+    width: 100vw;
+    height: 100vh;
+    opacity: 1;
+    transition:
+        opacity 450ms ease,
+        visibility 0s 450ms;
+}
+.emblem-poster-fallback {
+    background-image: url('/img/emblem-poster-1440.webp');
+    background-repeat: no-repeat;
+    background-size: 160vh 100vh;
+    background-position: calc(50% + min(40.53vh, 25.33vw) - 40.53vh) 0;
+}
+@media (max-width: 860px) {
+    .emblem-poster-fallback {
+        background-image: url('/img/emblem-poster-390.webp');
+        background-size: auto 100vh;
+        background-position: center top;
+    }
+}
+.emblem-ready .emblem-poster {
+    opacity: 0;
+    visibility: hidden;
+}
+.error-page {
+    min-height: 65svh;
+}
+.error-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-top: 32px;
+}

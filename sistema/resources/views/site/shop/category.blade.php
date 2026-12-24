@@ -1,11 +1,17 @@
 @extends('layouts.site')
 
-@section('title', $category->name.' | Tienda Tech Computer')
+@section('title', $category->name.($products->currentPage() > 1 ? ' · Página '.$products->currentPage() : '').' | Tienda Tech Computer')
 @section('description', $category->description ?: $category->name.' con precio con IVA y existencias en Tech Computer, Plaza de la Tecnología, CDMX.')
 
 @if ($cover = $products->first(fn ($product) => $product->imageUrl()))
     @section('og_image', $cover->imageUrl())
 @endif
+
+@push('head')
+@if ($products->total() === 0 || request()->hasAny(\App\Support\Seo::FILTERS))
+<meta name="robots" content="noindex,follow" />
+@endif
+@endpush
 
 @section('before')
 <div class="backdrop" aria-hidden="true"></div>
@@ -30,7 +36,7 @@
     </div>
 
     <div class="shop-layout">
-        <details class="filter-disclosure" open>
+        <details class="filter-disclosure">
             <summary>Filtrar y ordenar</summary>
             <aside class="filters" aria-label="Filtros">
             @if ($category->children->isNotEmpty())
@@ -63,7 +69,7 @@
                     <label><span>Máximo MXN</span><input type="number" name="max" min="0" step="100" placeholder="Máx." value="{{ request('max') }}" /></label>
                 </div>
                 <label class="check"><input type="checkbox" name="inmediata" value="1" @checked(request()->boolean('inmediata')) /> Entrega inmediata</label>
-                <label class="check"><input type="checkbox" name="manana" value="1" @checked(request()->boolean('manana')) /> Local o en 24 h</label>
+                <label class="check"><input type="checkbox" name="manana" value="1" @checked(request()->boolean('manana')) /> Disponible en tienda o en 24 horas</label>
                 <label class="sort">Ordenar
                     <select name="orden">
                         <option value="">Recomendados</option>

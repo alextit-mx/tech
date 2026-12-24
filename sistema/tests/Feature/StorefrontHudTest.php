@@ -90,7 +90,7 @@ class StorefrontHudTest extends TestCase
     {
         $product = $this->piece(['name' => 'Producto por cotizar', 'stock' => 2, 'stock_24h' => 7, 'price_mode' => 'quote', 'price' => 98765.43, 'cost' => 54321.12, 'specs' => ['socket' => 'AM5']]);
 
-        $this->get(route('shop.product', $product))->assertOk()->assertSee('En el local')->assertSee('En 24 h')
+        $this->get(route('shop.product', $product))->assertOk()->assertSee('Existencia en tienda')->assertSee('Disponible en 24 horas')
             ->assertSee('2 piezas')->assertSee('7 piezas')->assertSee('AM5')->assertSee('scope="row"', false)
             ->assertDontSee('98765.43')->assertDontSee('98,765')->assertDontSee('54321.12');
         $this->get('/')->assertOk()->assertSee('Cotizar')->assertDontSee('98,765')->assertDontSee('54321.12');

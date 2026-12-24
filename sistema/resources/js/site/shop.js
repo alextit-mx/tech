@@ -29,6 +29,13 @@ function initRails(root = document) {
         prev.addEventListener("click", () => { go(-1); autoplay.reset(); });
         next.addEventListener("click", () => { go(1); autoplay.reset(); });
         track.addEventListener("scroll", update, { passive: true });
+        // Reinicia desde la posición elegida, también tras la inercia de un arrastre.
+        track.addEventListener("pointerdown", () => { track.dataset.dragging = "1"; });
+        track.addEventListener("scrollend", () => {
+            if (!track.dataset.dragging) return;
+            delete track.dataset.dragging;
+            autoplay.reset();
+        });
         window.addEventListener("resize", update);
         update();
     });

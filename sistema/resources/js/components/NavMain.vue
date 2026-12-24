@@ -6,30 +6,46 @@ import {
     SidebarMenu,
     SidebarMenuButton,
     SidebarMenuItem,
+    useSidebar,
 } from '@/components/ui/sidebar';
-import { useCurrentUrl } from '@/composables/useCurrentUrl';
-import type { NavItem } from '@/types';
+import { usePortalNavigation } from '@/composables/usePortalNavigation';
+import type { PortalDestination } from '@/composables/usePortalNavigation';
 
-defineProps<{
-    items: NavItem[];
-}>();
+defineProps<{ items: PortalDestination[]; label?: string }>();
 
-const { isCurrentUrl } = useCurrentUrl();
+const { active } = usePortalNavigation();
+const { setOpenMobile } = useSidebar();
 </script>
 
 <template>
-    <SidebarGroup class="px-2 py-0">
-        <SidebarGroupLabel>Platform</SidebarGroupLabel>
+    <SidebarGroup class="portal-nav-group">
+        <SidebarGroupLabel v-if="label">{{ label }}</SidebarGroupLabel>
         <SidebarMenu>
-            <SidebarMenuItem v-for="item in items" :key="item.title">
+            <SidebarMenuItem v-for="item in items" :key="item.href">
                 <SidebarMenuButton
                     as-child
-                    :is-active="isCurrentUrl(item.href)"
+                    :is-active="active?.href === item.href"
                     :tooltip="item.title"
                 >
-                    <Link :href="item.href">
-                        <component :is="item.icon" />
+                    <Link
+                        :href="item.href"
+                        :aria-current="
+                            active?.href === item.href ? 'page' : undefined
+                        "
+                        :aria-label="
+                            item.count != null
+                                ? `${item.title}, ${item.count}`
+                                : item.title
+                        "
+                        @click="setOpenMobile(false)"
+                    >
+                        <component :is="item.icon" aria-hidden="true" />
                         <span>{{ item.title }}</span>
+                        <span
+                            v-if="item.count != null"
+                            class="portal-nav-count"
+                            >{{ item.count }}</span
+                        >
                     </Link>
                 </SidebarMenuButton>
             </SidebarMenuItem>

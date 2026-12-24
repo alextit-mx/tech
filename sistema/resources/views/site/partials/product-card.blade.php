@@ -2,10 +2,10 @@
     $price = $product->publicPrice();
     $condition = $product->condition();
 @endphp
-<article class="p-card hud-panel">
+<article class="p-card hud-panel hud-soft-card">
     <a @class(['p-media', 'showcase', 'is-pending' => ! $product->imageUrl()]) href="{{ route('shop.product', $product) }}" tabindex="-1" aria-hidden="true">
         @if ($product->imageUrl())
-            <img src="{{ $product->imageUrl() }}" alt="" width="400" height="400" loading="lazy" />
+            <x-product-image src="{{ $product->imageUrl() }}" alt="" width="400" height="400" loading="lazy" />
         @else
             @include('site.partials.photo-pending')
         @endif

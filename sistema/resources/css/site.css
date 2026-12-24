@@ -369,7 +369,6 @@ address span { color: var(--steel); display: block; font-size: 17px; margin-top:
 @media (max-width: 860px) {
     /* Portada en celular: el emblema arriba y el texto abajo. */
     .hero { align-items: start; padding-top: 42vh; }
-    .hero .post .row:not(:last-child) { display: none; }
     .hero-copy::before { content: ""; position: absolute; inset: -48px -24px -36px; z-index: -1; border-radius: 28px; background: linear-gradient(180deg, rgba(7, 6, 8, 0) 0%, rgba(7, 6, 8, 0.78) 24%, rgba(7, 6, 8, 0.9) 100%); }
     .sheet > li { grid-template-columns: 52px minmax(0, 1fr); }
     .sheet > li > :last-child { grid-column: 2; }
@@ -388,3 +387,6 @@ address span { color: var(--steel); display: block; font-size: 17px; margin-top:
     .cursor { animation: none; }
     * { transition-duration: 0.01ms !important; }
 }
+
+.site-footer .staff-access { color: var(--steel-dim); font: 500 12px var(--display); letter-spacing: 0.06em; text-decoration: none; transition: color 160ms; }
+.site-footer .staff-access:hover, .site-footer .staff-access:focus-visible { color: var(--red); }

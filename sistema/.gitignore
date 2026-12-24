@@ -15,6 +15,7 @@
 .env
 .env.backup
 .env.production
+/.techcomputer-public-path
 .phpactor.json
 .phpunit.result.cache
 Homestead.json
@@ -45,3 +46,5 @@ yarn-error.log
 /opencode.jsonc
 
 /public/uploads/
+
+/public/descargas/*.exe

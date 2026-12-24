@@ -19,6 +19,7 @@ use App\Models\Setting;
 use App\Models\User;
 use App\Support\Branding;
 use App\Support\BuilderSpecs;
+use App\Support\ImageVariants;
 use App\Support\PendingSpecs;
 use App\Support\ProductSearch;
 use App\Support\WebpImage;
@@ -28,8 +29,8 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class AdminController extends Controller
@@ -55,6 +56,8 @@ class AdminController extends Controller
             ->orderBy($sort === 'updated' ? 'updated_at' : $sort, $dir)->orderByDesc('id');
 
         return Inertia::render('admin/Products', [
+            // Estado actual de «Mostrar remates y caja abierta» (la casilla del Excel de precios parte de aquí).
+            'outletVisible' => Product::outletVisible(),
             'products' => $q->paginate($perPage)->withQueryString()->through(fn (Product $p) => $this->row($p, $r)),
             'counts' => $counts,
             'filters' => ['search' => $search, 'category_id' => $r->category_id ?: '', 'brand_id' => $r->brand_id ?: '', 'chip' => $chip ?? '', 'sort' => $sort, 'dir' => $dir, 'per_page' => $perPage],
@@ -118,7 +121,7 @@ class AdminController extends Controller
             'no_price' => $q->where(fn ($w) => $w->whereNull('price')->orWhere('price', '<=', 0)->orWhere('price_mode', 'quote')),
             'no_stock' => $q->where('stock', 0)->where('stock_24h', 0),
             'hidden' => $q->where('is_published', false),
-            'remate' => $q->where(fn ($w) => $w->where('short_description', 'like', '%remate%')->orWhere('short_description', 'like', '%caja abierta%')->orWhere('short_description', 'like', '%descontinuad%')),
+            'remate' => $q->where(fn ($w) => $w->where('is_outlet', true)->orWhere('short_description', 'like', '%descontinuad%')),
             'featured' => $q->where('is_featured', true),
             'pending_specs' => $q->whereIn('id', Product::with('category')->whereHas('category', fn ($q) => $q->whereNotNull('builder_slot'))->get()->reject(fn (Product $p) => $p->specsVerified())->modelKeys()),
         };
@@ -140,9 +143,15 @@ class AdminController extends Controller
         return $data;
     }
 
-    public function productForm(?Product $product = null)
+    public function productForm(Request $request, ?Product $product = null)
     {
-        return Inertia::render('admin/ProductForm', [
+        if (! $request->expectsJson()) {
+            return to_route('admin.products', $product
+                ? ['editar' => $product->id, ...$request->only('fotos')]
+                : ['nuevo' => 1]);
+        }
+
+        return response()->json([
             'specSchema' => BuilderSpecs::editorSchema(),
             'product' => $product?->load(['images', 'priceChanges.user:id,name']),
             'categories' => Category::orderBy('sort')->get(['id', 'name', 'builder_slot']),
@@ -155,7 +164,7 @@ class AdminController extends Controller
         $data = $r->validated();
         $category = Category::findOrFail($data['category_id']);
         if (! BuilderSpecs::valid($category->builder_slot, $data['specs'] ?? [])) {
-            return back()->withErrors(['specs' => 'Las especificaciones no corresponden a esta categoría.']);
+            throw ValidationException::withMessages(['specs' => 'Las especificaciones no corresponden a esta categoría.']);
         }
         $data['slug'] = ($data['slug'] ?? null) ?: Str::slug($data['name']);
         $product ??= new Product;
@@ -182,6 +191,10 @@ class AdminController extends Controller
 
         PendingSpecs::forgetCounts();
 
+        if ($r->expectsJson()) {
+            return response()->json(['id' => $product->id, 'shop' => $product->is_published ? url('/producto/'.$product->slug) : null]);
+        }
+
         if ($r->input('after') === 'shop' && $product->is_published) {
             return Inertia::location(url('/producto/'.$product->slug));
         }
@@ -206,6 +219,10 @@ class AdminController extends Controller
             'category' => ['category_id' => $d['category_id']],
         };
         Product::whereIn('id', $d['product_ids'])->get()->each->update($values);
+
+        if ($r->expectsJson()) {
+            return response()->json(['ok' => true]);
+        }
 
         return back();
     }
@@ -266,6 +283,10 @@ class AdminController extends Controller
             }
         });
 
+        if ($r->expectsJson()) {
+            return response()->json(['ok' => true]);
+        }
+
         return back()->with('success', 'Precios actualizados.');
     }
 
@@ -281,7 +302,12 @@ class AdminController extends Controller
         Gate::authorize('manage-categories');
         $d = $r->validated();
         $d['slug'] = ($d['slug'] ?? null) ?: Str::slug($d['name']);
-        ($category ?? new Category)->fill($d)->save();
+        $category ??= new Category;
+        $category->fill($d)->save();
+
+        if ($r->expectsJson()) {
+            return response()->json(['id' => $category->id]);
+        }
 
         return back()->with('success', 'Categoría guardada.');
     }
@@ -295,7 +321,12 @@ class AdminController extends Controller
     {
         $d = $r->validated();
         $d['slug'] = ($d['slug'] ?? null) ?: Str::slug($d['name']);
-        ($brand ?? new Brand)->fill($d)->save();
+        $brand ??= new Brand;
+        $brand->fill($d)->save();
+
+        if ($r->expectsJson()) {
+            return response()->json(['id' => $brand->id]);
+        }
 
         return back()->with('success', 'Marca guardada.');
     }
@@ -312,12 +343,19 @@ class AdminController extends Controller
         Gate::authorize('manage-users');
         $d = $r->validated();
         if ($user && $user->id === $r->user()->id && (! $r->boolean('is_active') || $d['role'] !== 'owner')) {
-            return back()->withErrors(['role' => 'No puedes desactivarte ni quitarte el rol de dueño.']);
-        }if (! empty($d['password'])) {
+            throw ValidationException::withMessages(['role' => 'No puedes desactivarte ni quitarte el rol de dueño.']);
+        }
+        if (! empty($d['password'])) {
             $d['password'] = Hash::make($d['password']);
         } else {
             unset($d['password']);
-        }($user ?? new User)->fill($d)->save();
+        }
+        $user ??= new User;
+        $user->fill($d)->save();
+
+        if ($r->expectsJson()) {
+            return response()->json(['id' => $user->id]);
+        }
 
         return back()->with('success', 'Usuario guardado.');
     }
@@ -333,6 +371,11 @@ class AdminController extends Controller
     {
         Gate::authorize('manage-settings');
         $data = $r->validated();
+        foreach (['ticket_footer', 'assistant_knowledge', 'assistant_model', 'assistant_reasoning', 'assistant_max_words', 'assistant_questions', 'assistant_options', 'assistant_tone'] as $text) {
+            if (array_key_exists($text, $data)) {
+                $data[$text] ??= '';
+            }
+        }
         DB::transaction(function () use ($data) {
             foreach ($data as $k => $v) {
                 Setting::updateOrCreate(['key' => $k], ['value' => $v]);
@@ -396,7 +439,7 @@ class AdminController extends Controller
     public function deleteImage(Request $r, ProductImage $image)
     {
         $product = $image->product;
-        Storage::disk('uploads')->delete($image->path);
+        ImageVariants::delete($image->path);
         $image->delete();
 
         return $r->expectsJson() ? response()->json(['images' => $product->images()->get(['id', 'path', 'sort'])]) : back();

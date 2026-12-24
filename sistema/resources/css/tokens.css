@@ -1,0 +1,77 @@
+/* R50: valores compartidos; el acento se resuelve en el elemento para seguir los cuatro modos. */
+:root {
+    --hud-radius-sm: 8px;
+    --hud-radius-md: 12px;
+    --hud-radius-lg: 18px;
+    --hud-radius-pill: 999px;
+    --hud-duration-fast: 160ms;
+    --hud-duration-normal: 240ms;
+    --hud-duration-slow: 360ms;
+    --hud-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --hud-lift: -3px;
+    --hud-shadow-color: rgb(0 0 0 / 38%);
+    --hud-shadow-deep: rgb(0 0 0 / 62%);
+}
+/* También en descendientes: --red puede cambiar dentro de un capítulo o por animación RGB. */
+body:not(.builder-page),
+body:not(.builder-page)
+    :is(.site-header, .storefront, .shop, .assistant, .assistant-dock) {
+    --hud-surface: color-mix(in srgb, var(--paper) 4%, var(--ink-2));
+    --hud-surface-raised: color-mix(in srgb, var(--paper) 7%, var(--ink-2));
+    --hud-surface-well: color-mix(in srgb, var(--red) 5%, var(--ink));
+    --hud-edge-light: color-mix(in srgb, var(--paper) 22%, transparent);
+    --hud-edge-accent: color-mix(in srgb, var(--red) 48%, var(--line-strong));
+    --hud-accent-ink: color-mix(in srgb, var(--red) 45%, var(--paper));
+    --hud-action: color-mix(in srgb, var(--red) 38%, var(--ink));
+    --hud-glow-soft: color-mix(in srgb, var(--red) 12%, transparent);
+    --hud-glow-strong: color-mix(in srgb, var(--red) 24%, transparent);
+    --hud-light-border: linear-gradient(
+        135deg,
+        var(--hud-edge-light),
+        var(--hud-edge-accent) 35%,
+        var(--line) 72%
+    );
+    --hud-surface-glass: linear-gradient(
+        145deg,
+        var(--hud-surface-raised),
+        var(--hud-surface)
+    );
+    --hud-product-well:
+        radial-gradient(
+            ellipse at 50% 100%,
+            var(--hud-glow-strong),
+            transparent 72%
+        ),
+        linear-gradient(
+            145deg,
+            var(--paper),
+            color-mix(in srgb, var(--steel) 60%, var(--paper))
+        );
+    --hud-well:
+        radial-gradient(
+            ellipse at 50% 100%,
+            var(--hud-glow-strong),
+            transparent 72%
+        ),
+        var(--hud-surface-well);
+    --hud-elevation-1:
+        0 4px 10px -4px var(--hud-shadow-color),
+        0 14px 28px -18px var(--hud-shadow-deep), inset 0 1px var(--line-strong);
+    --hud-elevation-2:
+        0 8px 14px -6px var(--hud-shadow-deep),
+        0 24px 36px -20px var(--hud-shadow-deep),
+        0 0 24px -6px var(--hud-glow-soft), inset 0 1px var(--hud-edge-light);
+    --hud-elevation-dialog:
+        0 12px 24px -8px var(--hud-shadow-deep),
+        0 32px 80px -16px var(--hud-shadow-deep), 0 0 40px var(--hud-glow-soft);
+    --hud-focus-glow:
+        0 0 0 3px var(--hud-glow-strong), 0 0 22px var(--hud-glow-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+    :root {
+        --hud-duration-fast: 0ms;
+        --hud-duration-normal: 0ms;
+        --hud-duration-slow: 0ms;
+        --hud-lift: 0px;
+    }
+}

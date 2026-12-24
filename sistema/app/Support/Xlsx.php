@@ -73,6 +73,141 @@ class Xlsx
         $zip->close();
     }
 
+    /**
+     * Lee la primera hoja de un .xlsx como texto (sin librerías: zip + XML).
+     *
+     * @return array<int, list<string>> número de fila de Excel (1, 2, …) => celdas; las filas vacías no vienen.
+     */
+    public static function read(string $path, int $maxRows = 50000): array
+    {
+        $zip = new ZipArchive;
+        if ($zip->open($path) !== true) {
+            throw new RuntimeException('El archivo no es un Excel (.xlsx) válido. Si es .xls o .csv, ábrelo en Excel y guárdalo como "Libro de Excel (.xlsx)".');
+        }
+
+        try {
+            $shared = self::sharedStrings($zip);
+            $sheet = self::firstSheet($zip);
+            $xml = $zip->getFromName($sheet);
+            if ($xml === false) {
+                throw new RuntimeException('El Excel no tiene hojas que leer.');
+            }
+        } finally {
+            $zip->close();
+        }
+
+        $reader = new \XMLReader;
+        $reader->XML($xml, null, LIBXML_NONET | LIBXML_COMPACT | LIBXML_PARSEHUGE);
+        $rows = [];
+        $number = 0;
+        while ($reader->read()) {
+            if ($reader->nodeType !== \XMLReader::ELEMENT || $reader->localName !== 'row') {
+                continue;
+            }
+            $number = (int) ($reader->getAttribute('r') ?: $number + 1);
+            $node = $reader->expand();
+            if (! $node instanceof \DOMElement) {
+                continue;
+            }
+            $cells = [];
+            $next = 0;
+            foreach ($node->childNodes as $c) {
+                if (! $c instanceof \DOMElement || $c->localName !== 'c') {
+                    continue;
+                }
+                $ref = $c->getAttribute('r');
+                $col = $ref !== '' && preg_match('/^[A-Z]+/', $ref, $m) ? self::index($m[0]) : $next;
+                $next = $col + 1;
+                $type = $c->getAttribute('t');
+                $value = '';
+                if ($type === 'inlineStr') {
+                    foreach ($c->getElementsByTagNameNS('*', 't') as $t) {
+                        $value .= $t->textContent;
+                    }
+                } else {
+                    $v = $c->getElementsByTagNameNS('*', 'v')->item(0);
+                    $value = $v?->textContent ?? '';
+                    if ($type === 's') {
+                        $value = $shared[(int) $value] ?? '';
+                    }
+                }
+                $cells[$col] = $value;
+            }
+            if ($cells === [] || implode('', $cells) === '') {
+                continue;
+            }
+            $row = array_fill(0, max(array_keys($cells)) + 1, '');
+            foreach ($cells as $i => $value) {
+                $row[$i] = $value;
+            }
+            $rows[$number] = $row;
+            if (count($rows) > $maxRows) {
+                throw new RuntimeException("El Excel tiene más de {$maxRows} filas.");
+            }
+        }
+        $reader->close();
+
+        return $rows;
+    }
+
+    /** @return list<string> */
+    private static function sharedStrings(ZipArchive $zip): array
+    {
+        $xml = $zip->getFromName('xl/sharedStrings.xml');
+        if ($xml === false) {
+            return [];
+        }
+        $reader = new \XMLReader;
+        $reader->XML($xml, null, LIBXML_NONET | LIBXML_COMPACT | LIBXML_PARSEHUGE);
+        $strings = [];
+        while ($reader->read()) {
+            if ($reader->nodeType !== \XMLReader::ELEMENT || $reader->localName !== 'si') {
+                continue;
+            }
+            $node = $reader->expand();
+            $text = '';
+            if ($node instanceof \DOMElement) {
+                foreach ($node->getElementsByTagNameNS('*', 't') as $t) {
+                    // Las guías fonéticas (rPh) no son parte del texto.
+                    if ($t->parentNode?->localName !== 'rPh') {
+                        $text .= $t->textContent;
+                    }
+                }
+            }
+            $strings[] = $text;
+        }
+        $reader->close();
+
+        return $strings;
+    }
+
+    private static function firstSheet(ZipArchive $zip): string
+    {
+        $workbook = $zip->getFromName('xl/workbook.xml');
+        $rels = $zip->getFromName('xl/_rels/workbook.xml.rels');
+        if ($workbook !== false && $rels !== false
+            && preg_match('/<(?:\w+:)?sheet\b[^>]*\br:id="([^"]+)"/', $workbook, $sheet)
+            && preg_match('/<Relationship\b[^>]*\bId="'.preg_quote($sheet[1], '/').'"[^>]*>/', $rels, $rel)
+            && preg_match('/\bTarget="([^"]+)"/', $rel[0], $target)) {
+            $path = ltrim($target[1], '/');
+
+            return str_starts_with($path, 'xl/') ? $path : 'xl/'.$path;
+        }
+
+        return 'xl/worksheets/sheet1.xml';
+    }
+
+    /** A → 0, AA → 26. */
+    private static function index(string $letters): int
+    {
+        $n = 0;
+        foreach (str_split($letters) as $ch) {
+            $n = $n * 26 + ord($ch) - 64;
+        }
+
+        return $n - 1;
+    }
+
     /** @param  list<array{0: mixed, 1: string}>  $cells  [valor, formato] */
     private static function row(int $n, array $cells): string
     {

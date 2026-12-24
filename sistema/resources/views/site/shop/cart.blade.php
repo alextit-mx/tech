@@ -15,7 +15,7 @@
 <main class="page shop">
     <div class="page-head">
         <h1>Mi cotización</h1>
-        <p class="intro">Mándala y te respondemos por WhatsApp con existencias y precio del día. No pagas nada todavía.</p>
+        <p class="intro">Continúa y en el siguiente paso eliges si recoges en tienda o te lo enviamos, y puedes pagar en línea con Mercado Pago. También puedes solo mandarla y te respondemos por WhatsApp.</p>
     </div>
 
     <div class="cart-layout" data-cart-page>
@@ -44,8 +44,9 @@
                     <label>Correo <span class="muted">(opcional)</span> <input name="email" type="email" autocomplete="email" value="{{ old('email') }}" /></label>
                     <label>Comentarios <span class="muted">(opcional)</span> <textarea name="notes" rows="3" maxlength="1000">{{ old('notes') }}</textarea></label>
                     <label class="hp" aria-hidden="true">Sitio web <input name="website" tabindex="-1" autocomplete="off" /></label>
-                    <button class="btn btn-primary" type="submit">Enviar mi cotización</button>
+                    <button class="btn btn-primary" type="submit">Continuar: envío y pago</button>
                 </form>
+                <p class="muted small">Precios con IVA incluido, sujetos a cambio sin previo aviso y a disponibilidad. Tu cotización respeta los precios durante su vigencia.</p>
             </div>
         </aside>
     </div>

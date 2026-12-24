@@ -14,6 +14,7 @@
             <div class="label">Póliza de garantía</div>
             <div class="folio">{{ $warranty->folio }}</div>
             <div>Inicio de garantía: {{ $warranty->starts_at->format('d/m/Y') }}</div>
+            @if ($warranty->purchase_reference)<div>Comprobante de compra: {{ $warranty->purchase_reference }}</div>@endif
             @if ($warranty->voided_at)<div><strong>ANULADA el {{ $warranty->voided_at->format('d/m/Y') }}: {{ $warranty->void_reason }}</strong></div>@endif
         </td>
         <td>

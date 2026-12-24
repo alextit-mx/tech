@@ -17,7 +17,6 @@ import {
     consumption,
     incompatibility,
     keySpecs,
-    missingSlots,
     powerLevel,
     rarity,
     issues,
@@ -30,6 +29,14 @@ import {
 import type { Budget, Build, Extra, Part, Slot, Use } from './rules';
 import { PcScene, webglAvailable } from './scene';
 import { setSound, sfx, soundEnabled } from './sfx';
+import {
+    buildProgress,
+    dockAction,
+    PAGE_SIZE,
+    sectionAfterBatch,
+    tabScrollLeft,
+    visiblePage,
+} from './navigation';
 
 const props = defineProps<{
     catalog: { parts: Part[]; extras: Extra[] };
@@ -45,7 +52,7 @@ const lowPower =
     window.matchMedia('(max-width: 640px)').matches;
 
 const phase = ref<Phase>('boot');
-const build = reactive<Build>({});
+const build = shallowRef<Build>({});
 const extras = ref<number[]>([]);
 const active = ref<Slot>('cpu');
 const buildName = ref('Mi PC');
@@ -62,6 +69,16 @@ const shared = ref(false);
 const webgl = webglAvailable();
 const canvas = ref<HTMLCanvasElement | null>(null);
 const cardsEl = ref<HTMLElement | null>(null);
+const railEl = ref<HTMLElement | null>(null);
+const mobile = ref(window.matchMedia('(max-width: 1023px)').matches);
+const visibleCount = ref(PAGE_SIZE);
+const batchLoading = ref(false);
+const arrivedSlots = ref<Slot[]>([]);
+const completedSlots = ref<Slot[]>([]);
+const pageLoaded = ref(!document.querySelector('[data-lab-loader]'));
+let batchVersion = 0;
+let pendingRestore = false;
+let advanceTimer: number | undefined;
 const scene = shallowRef<PcScene | null>(null);
 const startUse = ref<Use>('gaming1440');
 const startBudget = ref<Budget>('equilibrada');
@@ -94,7 +111,7 @@ const extraById = new Map(props.catalog.extras.map((e) => [e.id, e]));
 /* ---------------- Derivados ---------------- */
 
 const chosen = computed(() =>
-    SLOTS.map((slot) => build[slot]).filter((p): p is Part => Boolean(p)),
+    SLOTS.map((slot) => build.value[slot]).filter((p): p is Part => Boolean(p)),
 );
 const chosenExtras = computed(() =>
     extras.value
@@ -112,28 +129,44 @@ const pending = computed(
         [...chosen.value, ...chosenExtras.value].filter((p) => p.price === null)
             .length,
 );
-const watts = computed(() => consumption(build));
-const psuWatts = computed(() => Number(build.psu?.specs.watts ?? 0));
-const level = computed(() => powerLevel(build));
-const res = computed(() => resolutions(build));
+const watts = computed(() => consumption(build.value));
+const psuWatts = computed(() => Number(build.value.psu?.specs.watts ?? 0));
+const level = computed(() => powerLevel(build.value));
+const res = computed(() => resolutions(build.value));
 const warns = computed(() =>
-    issues(build).map((issue) => ({
+    issues(build.value).map((issue) => ({
         ...issue,
         slot: issue.slots[0],
         blocking: issue.level === 'incompatible',
     })),
 );
 const blocking = computed(() => warns.value.some((w) => w.blocking));
-const missing = computed(() => missingSlots(build));
+const progress = computed(() => buildProgress(build.value));
+const missing = computed(() => progress.value.missing);
 // Se puede cotizar un kit de actualización o una PC con gráficos integrados;
 // solo bloquean las incompatibilidades. Lo que falte se anota en la cotización.
 const canQuote = computed(() => chosen.value.length > 0 && !blocking.value);
+const primaryAction = computed(() =>
+    dockAction(
+        build.value,
+        active.value,
+        canQuote.value,
+        warns.value.find((warning) => warning.blocking)?.slot,
+    ),
+);
+const compatibility = computed(() =>
+    blocking.value
+        ? 'Revisa la compatibilidad'
+        : chosen.value.length
+          ? 'Todo compatible'
+          : 'Elige tu primera pieza',
+);
 const powerState = computed(() =>
-    !build.psu
+    !build.value.psu
         ? 'none'
         : psuWatts.value < watts.value
           ? 'bad'
-          : psuWatts.value < recommendedPsu(build)
+          : psuWatts.value < recommendedPsu(build.value)
             ? 'tight'
             : 'ok',
 );
@@ -150,10 +183,10 @@ const list = computed(() => {
         .map((p) => ({
             part: p,
             reason:
-                build[active.value]?.id === p.id
+                build.value[active.value]?.id === p.id
                     ? null
                     : incompatibility(p, {
-                          ...build,
+                          ...build.value,
                           [active.value]: undefined,
                       }),
         }))
@@ -166,11 +199,40 @@ const list = computed(() => {
             return sort.value === 'price' ? pa - pb : pb - pa;
         });
 });
+const page = computed(() => visiblePage(list.value, visibleCount.value));
+const visibleList = computed(() =>
+    mobile.value ? page.value.items : list.value,
+);
+watch(
+    [active, query, sort, onlyCompatible],
+    () => (visibleCount.value = PAGE_SIZE),
+);
+
+function centerActiveTab(): void {
+    const rail = railEl.value;
+    if (!mobile.value || !rail) return;
+    const tab = rail.querySelector<HTMLElement>(
+        `[data-slot="${active.value}"]`,
+    );
+    if (tab)
+        rail.scrollTo({
+            left: tabScrollLeft(
+                {
+                    clientWidth: rail.clientWidth,
+                    scrollLeft: rail.scrollLeft,
+                    left: rail.getBoundingClientRect().left,
+                },
+                tab.getBoundingClientRect(),
+            ),
+            behavior: reduced ? 'instant' : 'smooth',
+        });
+}
+watch(active, () => void nextTick(centerActiveTab));
 
 const optionalHint = computed(() => {
     if (active.value === 'cooler')
         return 'Opcional: muchos procesadores traen disipador. Si buscas silencio o overclock, elige uno.';
-    if (active.value === 'gpu' && build.cpu?.specs.igpu === true)
+    if (active.value === 'gpu' && build.value.cpu?.specs.igpu === true)
         return 'Opcional: tu procesador tiene gráficos integrados para tareas ligeras.';
     return '';
 });
@@ -212,7 +274,7 @@ function tweened(source: () => number, duration = 0.8) {
     );
     return shown;
 }
-const recommended = computed(() => recommendedPsu(build));
+const recommended = computed(() => recommendedPsu(build.value));
 const shownWatts = tweened(() => watts.value);
 const shownPsu = tweened(() => psuWatts.value);
 const shownLevel = tweened(() => level.value, 1.1);
@@ -267,11 +329,14 @@ function say(message: string): void {
 }
 
 function select(slot: Slot): void {
+    cancelAdvance();
+    cancelBatch();
     const changed = active.value !== slot;
     active.value = slot;
     query.value = '';
     sfx.select();
     scene.value?.focus(slot);
+    void nextTick(centerActiveTab);
     // La lista de la nueva pieza empieza desde arriba (en celular, también la página vuelve al selector).
     if (changed) {
         void nextTick(() => {
@@ -284,26 +349,114 @@ function select(slot: Slot): void {
 }
 
 function equip(part: Part, animate = true): void {
-    build[part.slot] = part;
+    cancelAdvance();
+    cancelBatch();
+    const nextBuild = { ...build.value, [part.slot]: part };
     scene.value?.setPart(part.slot, part, animate);
     // Lo que deja de ser compatible se quita y se avisa.
     const removed: string[] = [];
     for (const slot of SLOTS) {
-        const other = build[slot];
-        if (other && slot !== part.slot && incompatibility(other, build)) {
-            delete build[slot];
+        const other = nextBuild[slot];
+        if (other && slot !== part.slot && incompatibility(other, nextBuild)) {
+            delete nextBuild[slot];
             scene.value?.setPart(slot, null);
             removed.push(SLOT_INFO[slot].label.toLowerCase());
         }
     }
+    build.value = nextBuild;
+    markCompleted(part.slot);
     if (!animate) return;
     sfx.equip();
     if (removed.length)
         say(`Quitamos ${removed.join(' y ')} porque ya no era compatible.`);
-    const next = SLOTS.find((slot) => !build[slot] && slot !== 'cooler');
+    const next = SLOTS.find((slot) => !build.value[slot] && slot !== 'cooler');
     if (next && next !== active.value)
         // Espera a que termine la llegada de la pieza (caída + impacto) antes de mover la cámara.
-        later(() => select(next), reduced ? 0 : 1900);
+        advanceTimer = window.setTimeout(
+            () => select(next),
+            reduced ? 0 : 1900,
+        );
+}
+
+function cancelAdvance(): void {
+    window.clearTimeout(advanceTimer);
+    advanceTimer = undefined;
+}
+
+function markCompleted(slot: Slot): void {
+    completedSlots.value = [
+        ...completedSlots.value.filter((s) => s !== slot),
+        slot,
+    ];
+    later(() => {
+        completedSlots.value = completedSlots.value.filter((s) => s !== slot);
+    }, 700);
+}
+
+function cancelBatch(settle = true): void {
+    batchVersion++;
+    scene.value?.cancelBatch(settle);
+    batchLoading.value = false;
+}
+
+async function animateBatch(nextBuild: Build, playSound = true): Promise<void> {
+    cancelAdvance();
+    cancelBatch(false);
+    const version = batchVersion;
+    batchLoading.value = true;
+    arrivedSlots.value = [];
+    const pieces = SLOTS.map((slot) => nextBuild[slot]).filter(
+        (part): part is Part => Boolean(part),
+    );
+    // El loader debe retirarse antes de mostrar el armado compartido.
+    if (!pageLoaded.value)
+        await new Promise<void>((resolve) => {
+            const stop = watch(pageLoaded, (loaded) => {
+                if (loaded) {
+                    stop();
+                    resolve();
+                }
+            });
+        });
+    if (version !== batchVersion) return;
+    window.dispatchEvent(new Event('build-lab:batch-start'));
+    try {
+        const done = await scene.value?.setParts(pieces, {
+            instant: !playSound,
+            onArrive: (part) => {
+                arrivedSlots.value = [...arrivedSlots.value, part.slot];
+                markCompleted(part.slot);
+            },
+        });
+        if (version !== batchVersion || done === false) return;
+        if (playSound) sfx.batch();
+    } catch {
+        if (version !== batchVersion) return;
+        scene.value?.cancelBatch();
+        say(
+            'La vista 3D no pudo animarse. Tu armado está listo para continuar.',
+        );
+    }
+    if (version !== batchVersion) return;
+    batchLoading.value = false;
+    active.value = sectionAfterBatch(nextBuild);
+    query.value = '';
+    void nextTick(centerActiveTab);
+    window.dispatchEvent(new Event('build-lab:batch-end'));
+}
+
+function runDockAction(): void {
+    const action = primaryAction.value;
+    if (action.kind === 'finalize') void finale();
+    else {
+        select(action.slot);
+        void nextTick(() =>
+            cardsEl.value?.closest('.picker')?.scrollIntoView({
+                block: 'start',
+                behavior: reduced ? 'instant' : 'smooth',
+            }),
+        );
+    }
 }
 
 /* Llegadas de una base recomendada y avances automáticos pendientes: "Desde cero" los cancela. */
@@ -323,12 +476,17 @@ function cleanUrl(): void {
 
 /** "Desde cero" y "Vaciar": sin piezas ni extras, y la escena 3D vuelve a empezar (sin emblema ni giro del final). */
 function startFresh(): void {
+    pendingRestore = false;
+    hasSaved.value = false;
+    cancelAdvance();
+    cancelBatch(false);
     presetVersion++;
     presetAbort?.abort();
     presetLoading.value = false;
     presetMessage.value = '';
     timers.splice(0).forEach((id) => window.clearTimeout(id));
-    for (const slot of SLOTS) delete build[slot];
+    build.value = {};
+    completedSlots.value = [];
     extras.value = [];
     result.value = null;
     buildName.value = 'Mi PC';
@@ -339,21 +497,38 @@ function startFresh(): void {
     // Sin mover la cámara: que se vea la entrada completa; el selector abre en procesador.
     active.value = 'cpu';
     query.value = '';
-    void nextTick(() => cardsEl.value?.scrollTo({ top: 0 }));
+    void nextTick(() => {
+        cardsEl.value?.scrollTo({ top: 0 });
+        centerActiveTab();
+    });
 }
 
 function unequip(slot: Slot): void {
-    delete build[slot];
+    cancelAdvance();
+    cancelBatch();
+    const nextBuild = { ...build.value };
+    delete nextBuild[slot];
+    build.value = nextBuild;
     scene.value?.setPart(slot, null);
     sfx.remove();
 }
 
 function pick(part: Part): void {
-    if (build[part.slot]?.id === part.id) return unequip(part.slot);
+    if (build.value[part.slot]?.id === part.id) return unequip(part.slot);
     equip(part);
 }
 
+function openPresets(): void {
+    cancelAdvance();
+    cancelBatch();
+    showPresets.value = true;
+    phase.value = 'start';
+}
+
 async function applyPreset(use: Use, budget: Budget): Promise<void> {
+    pendingRestore = false;
+    cancelAdvance();
+    cancelBatch();
     const version = ++presetVersion;
     presetAbort?.abort();
     presetAbort = new AbortController();
@@ -361,7 +536,7 @@ async function applyPreset(use: Use, budget: Budget): Promise<void> {
     presetLoading.value = true;
     presetMessage.value = '';
     phase.value = 'build';
-    let recommended: Build = {};
+    const recommended: Build = {};
     try {
         const response = await fetch(
             suggested.url({ query: { uso: use, presupuesto: budget } }),
@@ -382,7 +557,7 @@ async function applyPreset(use: Use, budget: Budget): Promise<void> {
         if (version !== presetVersion) return;
         presetMessage.value = data.message ?? '';
         if (data.unavailable) {
-            for (const slot of SLOTS) delete build[slot];
+            build.value = {};
             extras.value = [];
             result.value = null;
             scene.value?.reset();
@@ -408,28 +583,12 @@ async function applyPreset(use: Use, budget: Budget): Promise<void> {
     }
 
     timers.splice(0).forEach((id) => window.clearTimeout(id));
-    for (const slot of SLOTS) delete build[slot];
+    build.value = recommended;
     extras.value = [];
     result.value = null;
-    scene.value?.reset();
-    SLOTS.forEach((slot, i) => {
-        const part = recommended[slot];
-        if (!part) return;
-        later(
-            () => {
-                build[slot] = part;
-                scene.value?.setPart(slot, part);
-                sfx.equip();
-            },
-            reduced ? 0 : i * 260,
-        );
-    });
     buildName.value = `${USES[use]} · ${BUDGETS[budget]}`;
     phase.value = 'build';
-    later(
-        () => select(SLOTS.find((slot) => !recommended[slot]) ?? 'gpu'),
-        reduced ? 0 : SLOTS.length * 260,
-    );
+    void animateBatch(recommended);
 }
 
 function shareUrl(): string {
@@ -475,6 +634,8 @@ function toggleExtra(id: number): void {
 
 async function finale(): Promise<void> {
     if (!canQuote.value) return;
+    cancelAdvance();
+    cancelBatch();
     phase.value = 'finale';
     if (window.matchMedia('(max-width: 1023px)').matches)
         document.querySelector('.build-main')?.scrollIntoView({
@@ -543,7 +704,13 @@ function restore(): boolean {
         buildName.value = saved.name ?? 'Mi PC';
         extras.value = (saved.extras ?? []).filter((id) => extraById.has(id));
     }
-    ids.map((id) => byId.get(id)).forEach((part) => part && equip(part, false));
+    const restored: Build = {};
+    for (const id of ids) {
+        const part = byId.get(id);
+        if (part) restored[part.slot] = part;
+    }
+    build.value = restored;
+    pendingRestore = chosen.value.length > 0;
     return chosen.value.length > 0;
 }
 
@@ -617,6 +784,9 @@ onMounted(async () => {
     hasSaved.value = restore();
     void boot();
     window.addEventListener('keydown', onKey);
+    window.addEventListener('build-lab:loaded', onPageLoaded, { once: true });
+    window.addEventListener('resize', onResize);
+    void nextTick(centerActiveTab);
     // Dos cuadros después la escena ya pintó (y compiló sus shaders): el loader de la página puede irse.
     requestAnimationFrame(() =>
         requestAnimationFrame(() =>
@@ -627,9 +797,29 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', onKey);
+    window.removeEventListener('build-lab:loaded', onPageLoaded);
+    window.removeEventListener('resize', onResize);
+    cancelAdvance();
+    cancelBatch(false);
     presetAbort?.abort();
     timers.splice(0).forEach((id) => window.clearTimeout(id));
     scene.value?.destroy();
+});
+
+function onPageLoaded(): void {
+    pageLoaded.value = true;
+}
+
+function onResize(): void {
+    mobile.value = window.matchMedia('(max-width: 1023px)').matches;
+    centerActiveTab();
+}
+
+watch([phase, pageLoaded], () => {
+    if (pendingRestore && phase.value === 'build' && pageLoaded.value) {
+        pendingRestore = false;
+        void animateBatch(build.value, false);
+    }
 });
 
 function onKey(event: KeyboardEvent): void {
@@ -644,255 +834,310 @@ function onKey(event: KeyboardEvent): void {
 </script>
 
 <template>
-    <div class="lab" :class="`is-${phase}`" :aria-busy="presetLoading">
+    <div
+        class="lab"
+        :class="`is-${phase}`"
+        :aria-busy="presetLoading || batchLoading"
+    >
         <p
             v-if="presetLoading || presetMessage"
             role="status"
-            class="fixed bottom-6 left-1/2 z-50 max-w-lg -translate-x-1/2 rounded-lg bg-zinc-900 p-4 text-white"
+            class="preset-notice"
         >
             {{
                 presetLoading ? 'Buscando un armado compatible…' : presetMessage
             }}
         </p>
-        <div class="stage" aria-hidden="true">
-            <canvas v-if="webgl" ref="canvas"></canvas>
-            <svg v-else class="schematic" viewBox="0 0 440 480">
-                <rect
-                    x="10"
-                    y="10"
-                    width="420"
-                    height="460"
-                    rx="8"
-                    class="sch-case"
-                    :class="{ on: build.case }"
-                />
-                <rect
-                    x="40"
-                    y="40"
-                    width="250"
-                    height="290"
-                    rx="4"
-                    class="sch"
-                    :class="{ on: build.motherboard }"
-                />
-                <rect
-                    x="120"
-                    y="80"
-                    width="60"
-                    height="60"
-                    class="sch"
-                    :class="{ on: build.cpu }"
-                />
-                <rect
-                    x="210"
-                    y="70"
-                    width="40"
-                    height="120"
-                    class="sch"
-                    :class="{ on: build.ram }"
-                />
-                <rect
-                    x="60"
-                    y="230"
-                    width="300"
-                    height="50"
-                    class="sch"
-                    :class="{ on: build.gpu }"
-                />
-                <rect
-                    x="110"
-                    y="170"
-                    width="90"
-                    height="22"
-                    class="sch"
-                    :class="{ on: build.storage }"
-                />
-                <rect
-                    x="40"
-                    y="380"
-                    width="160"
-                    height="70"
-                    class="sch"
-                    :class="{ on: build.psu }"
-                />
-                <circle
-                    cx="150"
-                    cy="110"
-                    r="52"
-                    class="sch"
-                    :class="{ on: build.cooler }"
-                />
-            </svg>
-            <div class="scanlines"></div>
+        <div class="lab-panel">
+            <p v-if="batchLoading" class="batch-status" role="status">
+                {{
+                    arrivedSlots.length ? 'Armando tu PC…' : 'Preparando tu PC…'
+                }}
+                <span>{{ arrivedSlots.length }} / {{ chosen.length }}</span>
+            </p>
+            <div class="stage" aria-hidden="true">
+                <canvas v-if="webgl" ref="canvas"></canvas>
+                <svg v-else class="schematic" viewBox="0 0 440 480">
+                    <rect
+                        x="10"
+                        y="10"
+                        width="420"
+                        height="460"
+                        rx="8"
+                        class="sch-case"
+                        :class="{ on: build.case }"
+                    />
+                    <rect
+                        x="40"
+                        y="40"
+                        width="250"
+                        height="290"
+                        rx="4"
+                        class="sch"
+                        :class="{ on: build.motherboard }"
+                    />
+                    <rect
+                        x="120"
+                        y="80"
+                        width="60"
+                        height="60"
+                        class="sch"
+                        :class="{ on: build.cpu }"
+                    />
+                    <rect
+                        x="210"
+                        y="70"
+                        width="40"
+                        height="120"
+                        class="sch"
+                        :class="{ on: build.ram }"
+                    />
+                    <rect
+                        x="60"
+                        y="230"
+                        width="300"
+                        height="50"
+                        class="sch"
+                        :class="{ on: build.gpu }"
+                    />
+                    <rect
+                        x="110"
+                        y="170"
+                        width="90"
+                        height="22"
+                        class="sch"
+                        :class="{ on: build.storage }"
+                    />
+                    <rect
+                        x="40"
+                        y="380"
+                        width="160"
+                        height="70"
+                        class="sch"
+                        :class="{ on: build.psu }"
+                    />
+                    <circle
+                        cx="150"
+                        cy="110"
+                        r="52"
+                        class="sch"
+                        :class="{ on: build.cooler }"
+                    />
+                </svg>
+                <div class="scanlines"></div>
+            </div>
+
+            <!-- HUD superior -->
+            <header class="hud">
+                <label class="hud-cell hud-name">
+                    <span class="silk">BUILD</span>
+                    <input
+                        v-model="buildName"
+                        maxlength="40"
+                        aria-label="Nombre de tu PC"
+                    />
+                </label>
+                <div class="hud-cell hud-total">
+                    <span class="silk">TOTAL ESTIMADO CON IVA</span>
+                    <strong aria-live="polite">{{ money(shownTotal) }}</strong>
+                    <small v-if="pending">+ {{ pending }} por confirmar</small>
+                </div>
+                <div
+                    class="hud-cell hud-power"
+                    :data-state="powerState"
+                    role="group"
+                    :aria-label="`Energía: requiere ${watts} W${psuWatts ? `, fuente de ${psuWatts} W` : ''}. ${powerNote}`"
+                >
+                    <span class="silk">ENERGÍA</span>
+                    <div class="pbar">
+                        <span class="pbar-label">Requiere</span>
+                        <span class="pbar-track">
+                            <i
+                                class="pbar-fill need"
+                                :style="{ width: pct(watts) }"
+                            ></i>
+                            <b
+                                v-if="watts"
+                                class="pbar-mark"
+                                :style="{ left: pct(recommended) }"
+                                :title="`Fuente recomendada: ${recommended} W`"
+                            ></b>
+                        </span>
+                        <span class="pbar-value">{{ shownWatts }} W</span>
+                    </div>
+                    <div class="pbar">
+                        <span class="pbar-label">Fuente</span>
+                        <span class="pbar-track">
+                            <i
+                                class="pbar-fill supply"
+                                :style="{ width: pct(psuWatts) }"
+                            ></i>
+                        </span>
+                        <span class="pbar-value">{{
+                            psuWatts ? `${shownPsu} W` : '—'
+                        }}</span>
+                    </div>
+                    <small>{{ powerNote }}</small>
+                </div>
+                <div class="hud-cell hud-level" :data-tier="levelTier">
+                    <svg viewBox="0 0 120 68" class="speedo" aria-hidden="true">
+                        <defs>
+                            <linearGradient
+                                id="speedo-grad"
+                                x1="17"
+                                y1="0"
+                                x2="103"
+                                y2="0"
+                                gradientUnits="userSpaceOnUse"
+                            >
+                                <stop offset="0" stop-color="#3be07a" />
+                                <stop offset="0.55" stop-color="#ffb020" />
+                                <stop offset="1" stop-color="#ff2238" />
+                            </linearGradient>
+                        </defs>
+                        <path
+                            class="speedo-track"
+                            d="M12 62 A48 48 0 0 1 108 62"
+                        />
+                        <path
+                            class="speedo-fill"
+                            d="M12 62 A48 48 0 0 1 108 62"
+                            pathLength="100"
+                            :style="{ strokeDashoffset: 100 - level }"
+                        />
+                        <line
+                            v-for="t in ticks"
+                            :key="t.i"
+                            class="speedo-tick"
+                            :class="{ major: t.major }"
+                            :x1="t.x1"
+                            :y1="t.y1"
+                            :x2="t.x2"
+                            :y2="t.y2"
+                        />
+                        <g
+                            class="speedo-needle"
+                            :style="{
+                                transform: `rotate(${level * 1.8 - 90}deg)`,
+                            }"
+                        >
+                            <g class="speedo-wobble">
+                                <path
+                                    d="M58.3 62 L59.5 22 L60 18 L60.5 22 L61.7 62 Z"
+                                />
+                            </g>
+                        </g>
+                        <circle cx="60" cy="62" r="5" class="speedo-hub" />
+                    </svg>
+                    <div>
+                        <span class="silk">NIVEL DE PODER</span>
+                        <strong aria-live="polite">{{ shownLevel }}</strong>
+                        <span class="res">
+                            <span
+                                v-for="r in res"
+                                :key="r.label"
+                                :class="{ on: r.on }"
+                                >{{ r.label }}</span
+                            >
+                        </span>
+                    </div>
+                </div>
+                <div
+                    class="hud-cell hud-status"
+                    :class="{ bad: blocking, good: canQuote }"
+                    aria-live="polite"
+                >
+                    {{
+                        blocking
+                            ? `${warns.filter((w) => w.blocking).length} avisos`
+                            : canQuote
+                              ? 'Todo compatible'
+                              : `Faltan ${missing.length}`
+                    }}
+                </div>
+                <div class="hud-actions">
+                    <button
+                        type="button"
+                        class="mobile-base"
+                        @click="openPresets"
+                    >
+                        Cambiar base
+                    </button>
+                    <button
+                        class="hud-sound"
+                        type="button"
+                        :aria-pressed="sound"
+                        :aria-label="
+                            sound ? 'Apagar sonido' : 'Encender sonido'
+                        "
+                        @click="toggleSound"
+                    >
+                        <span
+                            class="mask"
+                            :style="{
+                                '--icon': `url('https://unpkg.com/lucide-static@0.469.0/icons/${sound ? 'volume-2' : 'volume-x'}.svg')`,
+                            }"
+                        ></span>
+                    </button>
+                </div>
+            </header>
         </div>
 
-        <!-- HUD superior -->
-        <header class="hud">
-            <label class="hud-cell hud-name">
-                <span class="silk">BUILD</span>
-                <input
-                    v-model="buildName"
-                    maxlength="40"
-                    aria-label="Nombre de tu PC"
-                />
-            </label>
-            <div class="hud-cell hud-total">
-                <span class="silk">TOTAL ESTIMADO CON IVA</span>
-                <strong aria-live="polite">{{ money(shownTotal) }}</strong>
-                <small v-if="pending">+ {{ pending }} por confirmar</small>
-            </div>
-            <div
-                class="hud-cell hud-power"
-                :data-state="powerState"
-                role="group"
-                :aria-label="`Energía: requiere ${watts} W${psuWatts ? `, fuente de ${psuWatts} W` : ''}. ${powerNote}`"
-            >
-                <span class="silk">ENERGÍA</span>
-                <div class="pbar">
-                    <span class="pbar-label">Requiere</span>
-                    <span class="pbar-track">
-                        <i
-                            class="pbar-fill need"
-                            :style="{ width: pct(watts) }"
-                        ></i>
-                        <b
-                            v-if="watts"
-                            class="pbar-mark"
-                            :style="{ left: pct(recommended) }"
-                            :title="`Fuente recomendada: ${recommended} W`"
-                        ></b>
-                    </span>
-                    <span class="pbar-value">{{ shownWatts }} W</span>
-                </div>
-                <div class="pbar">
-                    <span class="pbar-label">Fuente</span>
-                    <span class="pbar-track">
-                        <i
-                            class="pbar-fill supply"
-                            :style="{ width: pct(psuWatts) }"
-                        ></i>
-                    </span>
-                    <span class="pbar-value">{{
-                        psuWatts ? `${shownPsu} W` : '—'
-                    }}</span>
-                </div>
-                <small>{{ powerNote }}</small>
-            </div>
-            <div class="hud-cell hud-level" :data-tier="levelTier">
-                <svg viewBox="0 0 120 68" class="speedo" aria-hidden="true">
-                    <defs>
-                        <linearGradient
-                            id="speedo-grad"
-                            x1="17"
-                            y1="0"
-                            x2="103"
-                            y2="0"
-                            gradientUnits="userSpaceOnUse"
-                        >
-                            <stop offset="0" stop-color="#3be07a" />
-                            <stop offset="0.55" stop-color="#ffb020" />
-                            <stop offset="1" stop-color="#ff2238" />
-                        </linearGradient>
-                    </defs>
-                    <path class="speedo-track" d="M12 62 A48 48 0 0 1 108 62" />
-                    <path
-                        class="speedo-fill"
-                        d="M12 62 A48 48 0 0 1 108 62"
-                        pathLength="100"
-                        :style="{ strokeDashoffset: 100 - level }"
-                    />
-                    <line
-                        v-for="t in ticks"
-                        :key="t.i"
-                        class="speedo-tick"
-                        :class="{ major: t.major }"
-                        :x1="t.x1"
-                        :y1="t.y1"
-                        :x2="t.x2"
-                        :y2="t.y2"
-                    />
-                    <g
-                        class="speedo-needle"
-                        :style="{ transform: `rotate(${level * 1.8 - 90}deg)` }"
-                    >
-                        <g class="speedo-wobble">
-                            <path
-                                d="M58.3 62 L59.5 22 L60 18 L60.5 22 L61.7 62 Z"
-                            />
-                        </g>
-                    </g>
-                    <circle cx="60" cy="62" r="5" class="speedo-hub" />
-                </svg>
-                <div>
-                    <span class="silk">NIVEL DE PODER</span>
-                    <strong aria-live="polite">{{ shownLevel }}</strong>
-                    <span class="res">
-                        <span
-                            v-for="r in res"
-                            :key="r.label"
-                            :class="{ on: r.on }"
-                            >{{ r.label }}</span
-                        >
-                    </span>
-                </div>
-            </div>
-            <div
-                class="hud-cell hud-status"
-                :class="{ bad: blocking, good: canQuote }"
-                aria-live="polite"
-            >
-                {{
-                    blocking
-                        ? `${warns.filter((w) => w.blocking).length} avisos`
-                        : canQuote
-                          ? 'Todo compatible'
-                          : `Faltan ${missing.length}`
-                }}
-            </div>
-            <button
-                class="hud-sound"
-                type="button"
-                :aria-pressed="sound"
-                :aria-label="sound ? 'Apagar sonido' : 'Encender sonido'"
-                @click="toggleSound"
-            >
-                <span
-                    class="mask"
-                    :style="{
-                        '--icon': `url('https://unpkg.com/lucide-static@0.469.0/icons/${sound ? 'volume-2' : 'volume-x'}.svg')`,
-                    }"
-                ></span>
-            </button>
-        </header>
-
         <!-- Riel de slots -->
-        <nav class="rail" aria-label="Piezas de tu PC">
-            <button
-                v-for="slot in SLOTS"
-                :key="slot"
-                type="button"
-                class="slot"
-                :class="{
-                    active: active === slot,
-                    equipped: build[slot],
-                    warn: warns.some((w) => w.slot === slot && w.blocking),
-                }"
-                :aria-current="active === slot"
-                @click="select(slot)"
+        <div class="rail-panel">
+            <nav ref="railEl" class="rail" aria-label="Piezas de tu PC">
+                <button
+                    v-for="slot in SLOTS"
+                    :key="slot"
+                    type="button"
+                    class="slot"
+                    :data-slot="slot"
+                    :class="{
+                        active: active === slot,
+                        equipped: build[slot],
+                        'just-completed': completedSlots.includes(slot),
+                        warn: warns.some((w) => w.slot === slot && w.blocking),
+                    }"
+                    :aria-current="active === slot ? 'step' : undefined"
+                    @click="select(slot)"
+                >
+                    <span class="slot-silk">{{ SLOT_INFO[slot].silk }}</span>
+                    <span class="slot-label">{{ SLOT_INFO[slot].label }}</span>
+                    <span
+                        v-if="
+                            build[slot] &&
+                            (!batchLoading || arrivedSlots.includes(slot))
+                        "
+                        class="slot-ready"
+                        aria-label="Lista"
+                        >✓</span
+                    >
+                    <span v-if="build[slot]" class="slot-part">
+                        <span class="slot-name">{{ build[slot]!.name }}</span>
+                        <span class="slot-price">{{
+                            build[slot]!.price === null
+                                ? 'Cotizar'
+                                : money(build[slot]!.price!)
+                        }}</span>
+                    </span>
+                    <span v-else class="slot-plus" aria-hidden="true">+</span>
+                </button>
+            </nav>
+            <div
+                class="rail-progress"
+                role="progressbar"
+                aria-label="Avance del armado"
+                :aria-valuenow="progress.completed"
+                :aria-valuemax="progress.total"
+                :aria-valuemin="0"
             >
-                <span class="slot-silk">{{ SLOT_INFO[slot].silk }}</span>
-                <span class="slot-label">{{ SLOT_INFO[slot].label }}</span>
-                <span v-if="build[slot]" class="slot-part">
-                    <span class="slot-name">{{ build[slot]!.name }}</span>
-                    <span class="slot-price">{{
-                        build[slot]!.price === null
-                            ? 'Cotizar'
-                            : money(build[slot]!.price!)
-                    }}</span>
-                </span>
-                <span v-else class="slot-plus" aria-hidden="true">+</span>
-            </button>
-        </nav>
+                <i
+                    :style="{
+                        transform: `scaleX(${progress.ratio})`,
+                    }"
+                ></i>
+            </div>
+        </div>
 
         <!-- Selector -->
         <section
@@ -933,7 +1178,7 @@ function onKey(event: KeyboardEvent): void {
             <p v-if="optionalHint" class="picker-hint">{{ optionalHint }}</p>
             <div ref="cardsEl" class="cards">
                 <LootCard
-                    v-for="row in list"
+                    v-for="row in visibleList"
                     :key="row.part.id"
                     :name="row.part.name"
                     :brand="row.part.brand"
@@ -948,7 +1193,22 @@ function onKey(event: KeyboardEvent): void {
                     @pick="pick(row.part)"
                     @hover="sfx.hover()"
                 />
+                <button
+                    v-if="mobile && page.remaining"
+                    type="button"
+                    class="ghost picker-more"
+                    @click="visibleCount += PAGE_SIZE"
+                >
+                    Ver más ({{ page.remaining }} restantes)
+                </button>
             </div>
+            <p
+                v-if="mobile && list.length"
+                class="picker-count"
+                aria-live="polite"
+            >
+                {{ visibleList.length }} de {{ list.length }} opciones
+            </p>
             <p v-if="!list.length" class="picker-empty">
                 No hay piezas {{ onlyCompatible ? 'compatibles ' : '' }}con esa
                 búsqueda.
@@ -1018,6 +1278,33 @@ function onKey(event: KeyboardEvent): void {
                     Generar cotización
                 </button>
             </span>
+        </footer>
+
+        <footer
+            v-if="phase === 'build'"
+            class="mobile-dock"
+            aria-label="Tu armado"
+        >
+            <div class="mobile-dock-total">
+                <span class="silk">TOTAL CON IVA</span>
+                <strong>{{ money(total) }}</strong>
+                <small v-if="pending">{{ pending }} por confirmar</small>
+            </div>
+            <div class="mobile-dock-state">
+                <span
+                    >{{ progress.completed }} de
+                    {{ progress.total }} piezas</span
+                >
+                <span :class="{ bad: blocking, good: canQuote }">{{
+                    compatibility
+                }}</span>
+            </div>
+            <button type="button" class="primary" @click="runDockAction">
+                {{ primaryAction.label }}
+                <span v-if="primaryAction.kind !== 'choose'" aria-hidden="true"
+                    >→</span
+                >
+            </button>
         </footer>
 
         <p class="lab-notice" role="status" :class="{ show: notice }">

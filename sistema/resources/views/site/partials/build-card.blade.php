@@ -3,14 +3,14 @@
     [$level, $label] = $build->availability();
     $parts = $build->parts();
 @endphp
-<article class="b-card hud-panel" data-use="{{ $build->use }}">
+<article class="b-card hud-panel hud-soft-card" data-use="{{ $build->use }}">
     <a @class(['b-media', 'showcase' => $build->imageUrl(), 'is-parts' => ! $build->imageUrl()]) href="{{ route('shop.build', $build) }}" tabindex="-1" aria-hidden="true">
         @if ($build->imageUrl())
-            <img src="{{ $build->imageUrl() }}" alt="" width="640" height="400" loading="lazy" />
+            <x-product-image src="{{ $build->imageUrl() }}" alt="" width="640" height="400" sizes="(max-width: 640px) 85vw, 420px" loading="lazy" />
         @else
             <span class="b-parts">
                 @forelse ($parts->filter(fn ($part) => $part->imageUrl())->take(4) as $part)
-                    <span class="showcase"><img src="{{ $part->imageUrl() }}" alt="" width="160" height="160" loading="lazy" /></span>
+                    <span class="showcase"><x-product-image src="{{ $part->imageUrl() }}" alt="" width="160" height="160" sizes="160px" loading="lazy" /></span>
                 @empty
                     <span class="showcase is-pending">@include('site.partials.photo-pending')</span>
                 @endforelse

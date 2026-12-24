@@ -4,7 +4,11 @@ import { Button } from '@/components/ui/button';
 import { Head, Link, router } from '@inertiajs/vue3';
 import { ref } from 'vue';
 
-const props = defineProps<{ warranties: any; filters: { search?: string } }>();
+const props = defineProps<{
+    warranties: any;
+    filters: { search?: string };
+    origins: Record<string, string>;
+}>();
 
 const search = ref(props.filters.search ?? '');
 const labels: Record<string, string> = {
@@ -45,9 +49,9 @@ function voidIt(id: number) {
             </div>
             <div class="flex gap-2">
                 <Input
-                    aria-label="Folio, serie, cliente o teléfono"
+                    aria-label="Folio, serie, comprobante, cliente o teléfono"
                     v-model="search"
-                    placeholder="Folio, serie, cliente o teléfono"
+                    placeholder="Folio, serie, comprobante, cliente o teléfono"
                     class="w-64 rounded-md border px-3 py-2"
                     @keyup.enter="apply"
                 />
@@ -59,8 +63,9 @@ function voidIt(id: number) {
             </div>
         </div>
         <p class="text-sm text-muted-foreground">
-            Tip: desde una cotización aceptada o una orden entregada se crea con
-            las piezas ya capturadas.
+            Con «Nueva garantía» registras cualquier producto aunque la venta no
+            haya pasado por el punto de venta. Desde una cotización aceptada o
+            una orden entregada se crea con las piezas ya capturadas.
         </p>
 
         <div class="overflow-x-auto rounded-lg border">
@@ -81,7 +86,23 @@ function voidIt(id: number) {
                         :key="w.id"
                         class="border-t align-top"
                     >
-                        <td class="p-3 font-semibold">{{ w.folio }}</td>
+                        <td class="p-3">
+                            <span class="font-semibold">{{ w.folio }}</span>
+                            <span class="block text-xs text-muted-foreground">
+                                {{ origins[w.origin] ?? 'Alta manual'
+                                }}{{
+                                    w.sale?.folio
+                                        ? ` · ${w.sale.folio}`
+                                        : w.quote?.folio
+                                          ? ` · ${w.quote.folio}`
+                                          : ''
+                                }}{{
+                                    w.purchase_reference
+                                        ? ` · ${w.purchase_reference}`
+                                        : ''
+                                }}
+                            </span>
+                        </td>
                         <td class="p-3">
                             {{ w.customer?.name
                             }}<span

@@ -1,13 +1,5 @@
 /* El contenido siempre está visible; la entrada solo acompaña su lectura. */
 if (!document.body.classList.contains('builder-page')) {
-    const disclosure = document.querySelector('.filter-disclosure');
-    const narrow = window.matchMedia('(max-width: 920px)');
-    if (disclosure) {
-        const fitFilters = () => { disclosure.open = !narrow.matches; };
-        fitFilters();
-        narrow.addEventListener('change', fitFilters);
-    }
-
     if ('IntersectionObserver' in window && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         const observer = new IntersectionObserver((entries) => {
             for (const entry of entries) {

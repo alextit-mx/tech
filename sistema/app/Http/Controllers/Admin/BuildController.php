@@ -7,12 +7,12 @@ use App\Models\Build;
 use App\Models\Category;
 use App\Models\Product;
 use App\Support\BuildValidator;
+use App\Support\ImageVariants;
 use App\Support\WebpImage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -121,7 +121,7 @@ class BuildController extends Controller
         DB::transaction(function () use ($build, $data, $request, $parts) {
             if ($request->hasFile('image') || $request->boolean('remove_image')) {
                 if ($build->image) {
-                    Storage::disk('uploads')->delete($build->image);
+                    ImageVariants::delete($build->image);
                 }
                 $build->image = $request->hasFile('image') ? WebpImage::store($request->file('image'), 'builds', 1600, 85, 'image') : null;
             }
@@ -180,7 +180,7 @@ class BuildController extends Controller
     public function destroy(Build $build)
     {
         if ($build->image) {
-            Storage::disk('uploads')->delete($build->image);
+            ImageVariants::delete($build->image);
         }
         $build->delete();
 

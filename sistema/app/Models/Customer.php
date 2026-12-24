@@ -22,6 +22,25 @@ class Customer extends Model
         ]));
     }
 
+    public static function generalPublic(bool $refresh = false): self
+    {
+        $existing = self::where('rfc', 'XAXX010101000')->where('kind', 'mostrador')->first();
+        if ($existing && ! $refresh) {
+            return $existing;
+        }
+        $zip = setting('tax_zip');
+        if (! filled($zip)) {
+            preg_match('/\b(?:C\.?\s*P\.?|código postal)\s*:?\s*(\d{5})\b/iu', (string) setting('address'), $matches);
+            $zip = $matches[1] ?? null;
+        }
+
+        return self::updateOrCreate(['rfc' => 'XAXX010101000', 'kind' => 'mostrador'], [
+            'name' => 'Público en general',
+            'legal_name' => 'PUBLICO EN GENERAL', 'tax_regime' => '616', 'cfdi_use' => 'S01',
+            'tax_zip' => filled($zip) ? $zip : null, 'phone' => null, 'email' => null,
+        ]);
+    }
+
     public function quotes(): HasMany
     {
         return $this->hasMany(Quote::class)->latest();

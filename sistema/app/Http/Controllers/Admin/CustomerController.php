@@ -31,11 +31,16 @@ class CustomerController extends Controller
         return $request->wantsJson() ? response()->json($customer) : back()->with('success', 'Cliente guardado.');
     }
 
-    public function update(CustomerRequest $request, Customer $customer): RedirectResponse
+    public function update(CustomerRequest $request, Customer $customer): RedirectResponse|JsonResponse
     {
         $customer->update($request->validated());
 
-        return back()->with('success', 'Cliente guardado.');
+        return $request->wantsJson() ? response()->json($customer) : back()->with('success', 'Cliente guardado.');
+    }
+
+    public function show(Customer $customer): JsonResponse
+    {
+        return response()->json($customer->loadCount('quotes'));
     }
 
     public function lookup(Request $request): JsonResponse

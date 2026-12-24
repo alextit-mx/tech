@@ -76,6 +76,17 @@ class AuthenticationTest extends TestCase
         $this->assertGuest();
     }
 
+    public function test_inertia_logout_forces_a_full_visit_to_the_public_site(): void
+    {
+        $this->actingAs(User::factory()->create())
+            ->withHeader('X-Inertia', 'true')
+            ->post(route('logout'))
+            ->assertStatus(409)
+            ->assertHeader('X-Inertia-Location', url('/'));
+
+        $this->assertGuest();
+    }
+
     public function test_users_are_rate_limited()
     {
         $user = User::factory()->create();

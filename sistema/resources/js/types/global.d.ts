@@ -20,6 +20,7 @@ declare module '@inertiajs/core' {
             name: string;
             auth: Auth;
             sidebarOpen: boolean;
+            pendingSpecsCount: number | null;
             branding: {
                 siteLogo: string;
                 icon: string;

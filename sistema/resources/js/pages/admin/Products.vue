@@ -3,38 +3,46 @@ import {
     ArrowDown,
     ArrowUp,
     Download,
-    ExternalLink,
     Eye,
     EyeOff,
     Pencil,
     Plus,
     Search,
     Star,
+    Upload,
     X,
+    Boxes,
 } from '@lucide/vue';
-import { Head, Link, router } from '@inertiajs/vue3';
-import { useDebounceFn } from '@vueuse/core';
+import { Head, router } from '@inertiajs/vue3';
+import { useDebounceFn, useMediaQuery } from '@vueuse/core';
 import {
     computed,
+    defineAsyncComponent,
     onBeforeUnmount,
     onMounted,
     reactive,
     ref,
     watch,
 } from 'vue';
-import { toast } from 'vue-sonner';
-import ImageUploader from '@/components/ImageUploader.vue';
+import { notify } from '@/portal/notify';
 import type { ProductImg } from '@/components/ImageUploader.vue';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import BulkActionBar from '@/components/portal/BulkActionBar.vue';
+import EmptyState from '@/components/portal/EmptyState.vue';
+import FilterBar from '@/components/portal/FilterBar.vue';
+import PageHeader from '@/components/portal/PageHeader.vue';
+
 import {
-    Sheet,
-    SheetContent,
-    SheetDescription,
-    SheetHeader,
-    SheetTitle,
-} from '@/components/ui/sheet';
-import { Skeleton } from '@/components/ui/skeleton';
+    create as createProduct,
+    edit as editProduct,
+    quick as quickProduct,
+    bulkUpdate,
+} from '@/routes/admin/products';
+import { useModal, useModalRoute } from '@/composables/useModal';
+import type { ModalOptions } from '@/composables/useModal';
+import { modalData } from '@/composables/useModalForm';
+import { useCrudList } from '@/composables/useCrudList';
 import { firstError, http } from '@/lib/http';
 
 type Row = {
@@ -84,6 +92,7 @@ const props = defineProps<{
     categories: { id: number; name: string }[];
     brands: { id: number; name: string }[];
     canBulk: boolean;
+    outletVisible?: boolean;
     canMargins: boolean;
 }>();
 
@@ -101,8 +110,6 @@ const chips = [
 const f = reactive<Filters>({ ...props.filters });
 const loading = ref(false);
 const selected = ref<number[]>([]);
-const bulkCategory = ref('');
-const pct = ref<number | null>(null);
 const searchEl = ref<{ $el: HTMLInputElement } | null>(null);
 const money = new Intl.NumberFormat('es-MX', {
     style: 'currency',
@@ -144,6 +151,11 @@ watch(
         )),
 );
 
+function orderCompact(event: Event) {
+    const [sort, dir] = (event.target as HTMLSelectElement).value.split(':');
+    load({ sort, dir });
+}
+
 function sortBy(col: string) {
     load({
         sort: col,
@@ -166,173 +178,129 @@ const priceLabel = (p: Row) =>
         ? 'Cotizar'
         : money.format(Number(p.price));
 
-/** Guarda un campo sin recargar: el renglón se actualiza con lo que regresa el servidor. */
-const inflight = new Map<string, unknown>();
-async function patch(
-    p: Row,
-    data: Partial<Row>,
-    quiet = false,
-): Promise<boolean> {
-    const res = await http<{ product: Row }>(
-        'PATCH',
-        `/admin/products/${p.id}/quick`,
-        data,
-    );
-    if (!res.ok) {
-        toast.error(
-            firstError(res.data, 'No se pudieron guardar los cambios.'),
-        );
-        return false;
-    }
-    Object.assign(p, res.data.product);
-    if (!quiet) toast.success(`Guardado: ${p.name.slice(0, 48)}`);
-    router.reload({ only: ['counts'], async: true });
-    return true;
-}
+const { open } = useModal();
+const { refresh, changed, pending, quick } = useCrudList([
+    'products',
+    'counts',
+    'pendingSpecsCount',
+]);
+const ProductForm = defineAsyncComponent(
+    () => import('@/pages/admin/ProductForm.vue'),
+);
+const ProductDetails = defineAsyncComponent(
+    () => import('@/components/portal/modal/ProductDetails.vue'),
+);
+const ProductBulkForm = defineAsyncComponent(
+    () => import('@/components/portal/modal/ProductBulkForm.vue'),
+);
+const PriceImportDialog = defineAsyncComponent(
+    () => import('@/components/portal/PriceImportDialog.vue'),
+);
+const importOpen = ref(false);
+const wideFilters = useMediaQuery('(min-width: 1280px)');
 
-async function commit(
-    p: Row,
-    field: 'price' | 'stock' | 'stock_24h',
-    input: HTMLInputElement,
-) {
-    const raw = input.value.trim();
-    const value =
-        field === 'price'
-            ? raw === ''
-                ? null
-                : Number(raw)
-            : Math.max(0, Math.trunc(Number(raw) || 0));
-    const current =
-        field === 'price'
-            ? p.price === null
-                ? null
-                : Number(p.price)
-            : p[field];
-    const key = `${p.id}:${field}`;
-    if (
-        value === current ||
-        inflight.get(key) === value ||
-        (value !== null && Number.isNaN(value))
-    )
-        return;
-    inflight.set(key, value);
-    if (!(await patch(p, { [field]: value })))
-        input.value = String(p[field] ?? '');
-    inflight.delete(key);
+function product(id?: number, view = false, photos = false): ModalOptions {
+    return {
+        title: view
+            ? 'Detalle de producto'
+            : id
+              ? (props.products.data.find((row) => row.id === id)?.name ??
+                'Editar producto')
+              : 'Nuevo producto',
+        size: 'large',
+        query: id
+            ? view
+                ? { ver: id }
+                : photos
+                  ? { editar: id, fotos: 1 }
+                  : { editar: id }
+            : { nuevo: 1 },
+        component: view ? ProductDetails : ProductForm,
+        load: () => modalData(id ? editProduct.url(id) : createProduct.url()),
+        props: { photos, onPhotos: () => void refresh(id) },
+        onSaved: async (result: { id: number; photos: boolean }) => {
+            await refresh(result.id, 'Producto guardado.');
+            if (result.photos) open(product(result.id, false, true));
+        },
+    };
 }
-
-function cancel(
-    p: Row,
-    field: 'price' | 'stock' | 'stock_24h',
-    input: HTMLInputElement,
-) {
-    input.value = String(p[field] ?? '');
-    input.blur();
-}
-
-async function toggle(p: Row, field: 'is_published' | 'is_featured') {
-    await patch(p, { [field]: !p[field] });
-}
-
-/* Panel lateral de edición rápida. */
-const sheetOpen = ref(false);
-const active = ref<Row | null>(null);
-const qf = reactive({
-    name: '',
-    category_id: 0,
-    price: null as number | null,
-    price_mode: 'show',
-    cost: null as number | null,
-    cost_currency: 'MXN',
-    stock: 0,
-    stock_24h: 0,
-    is_published: false,
-    is_featured: false,
+useModalRoute((query) => {
+    if (query.get('nuevo') === '1') return product();
+    const id = Number(query.get('editar') ?? query.get('ver'));
+    if (Number.isInteger(id) && id > 0)
+        return product(id, query.has('ver'), query.get('fotos') === '1');
 });
-const qfSaving = ref(false);
-function openSheet(p: Row) {
-    active.value = p;
-    Object.assign(qf, {
-        name: p.name,
-        category_id: p.category_id,
-        price: p.price === null ? null : Number(p.price),
-        price_mode: p.price_mode,
-        cost: p.cost === null ? null : Number(p.cost),
-        cost_currency: p.cost_currency,
-        stock: p.stock,
-        stock_24h: p.stock_24h,
-        is_published: p.is_published,
-        is_featured: p.is_featured,
-    });
-    sheetOpen.value = true;
-}
-async function saveSheet() {
-    if (!active.value) return;
-    qfSaving.value = true;
-    if (await patch(active.value, { ...qf } as Partial<Row>))
-        sheetOpen.value = false;
-    qfSaving.value = false;
-}
-function photosChanged(images: ProductImg[]) {
-    if (active.value) active.value.images = images;
-    router.reload({ only: ['counts'], async: true });
-}
 
-/* Acciones masivas. */
-function bulk(action: string) {
-    if (action === 'category' && !bulkCategory.value) {
-        toast.error('Elige la categoría.');
-        return;
-    }
-    router.post(
-        '/admin/products/bulk-update',
-        {
-            product_ids: selected.value,
-            action,
-            category_id: bulkCategory.value || null,
-        },
-        {
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: () => {
-                toast.success(
-                    `${selected.value.length} producto(s) actualizados.`,
-                );
-                selected.value = [];
-            },
-            onError: (e) =>
-                toast.error(Object.values(e)[0] ?? 'No se pudo aplicar.'),
+const visibility = reactive(new Map<string, boolean>());
+function flag(row: Row, field: 'is_published' | 'is_featured') {
+    return visibility.get(row.id + field) ?? row[field];
+}
+async function toggle(row: Row, field: 'is_published' | 'is_featured') {
+    const key = row.id + field;
+    const value = !flag(row, field);
+    await quick(
+        row.id,
+        'PATCH',
+        quickProduct.url(row.id),
+        { [field]: value },
+        () => {
+            visibility.set(key, value);
+            return () => visibility.delete(key);
         },
     );
+    visibility.delete(key);
 }
-function bulkPrice() {
-    if (!pct.value) {
-        toast.error('Escribe el porcentaje (negativo para bajar).');
+
+async function bulk(action: string) {
+    const ids = [...selected.value];
+    const result = await http('POST', bulkUpdate.url(), {
+        product_ids: ids,
+        action,
+    });
+    if (!result.ok || !result.data) {
+        notify.error(firstError(result.data));
         return;
     }
-    if (
-        !confirm(
-            `¿Ajustar ${pct.value > 0 ? '+' : ''}${pct.value}% el precio de ${selected.value.length} producto(s)?`,
-        )
-    )
-        return;
-    router.post(
-        '/admin/products/bulk-pricing',
-        { product_ids: selected.value, percent: pct.value },
+    selected.value = [];
+    void refresh(undefined, `${ids.length} producto(s) actualizados.`);
+}
+function openBulk(pricing: boolean, event: Event) {
+    const products = [...selected.value];
+    open(
         {
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: () => toast.success('Precios ajustados.'),
-            onError: (e) =>
-                toast.error(Object.values(e)[0] ?? 'No se pudo ajustar.'),
+            title: pricing
+                ? 'Ajustar precios seleccionados'
+                : 'Cambiar categoría',
+            description: `${products.length} producto(s) seleccionado(s).`,
+            size: 'medium',
+            component: ProductBulkForm,
+            props: { products, categories: props.categories, pricing },
+            onSaved: () => {
+                if (!pricing) selected.value = [];
+                void refresh(
+                    products.length === 1 ? products[0] : undefined,
+                    pricing ? 'Precios ajustados.' : 'Categoría actualizada.',
+                );
+            },
         },
+        event,
     );
 }
 
 /* La tecla / enfoca el buscador; indicador de carga en las visitas. */
 function onKey(e: KeyboardEvent) {
-    const tag = (e.target as HTMLElement).tagName;
-    if (e.key === '/' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(tag)) {
+    const target = e.target as HTMLElement;
+    if (
+        e.defaultPrevented ||
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        target.closest(
+            'input, textarea, select, [contenteditable], [role="dialog"]',
+        )
+    )
+        return;
+    if (e.key === '/') {
         e.preventDefault();
         searchEl.value?.$el.focus();
     }
@@ -368,18 +336,12 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
 
 <template>
     <Head title="Productos" />
-    <section class="grid gap-4 p-4 pb-28 md:p-6">
-        <header class="flex flex-wrap items-end justify-between gap-3">
-            <div>
-                <h1 class="text-2xl font-bold tracking-tight md:text-3xl">
-                    Productos
-                </h1>
-                <p class="text-sm text-muted-foreground">
-                    {{ counts.all }} en catálogo · {{ counts.no_photo }} sin
-                    foto · {{ counts.no_price }} sin precio
-                </p>
-            </div>
-            <div class="flex flex-wrap gap-2">
+    <section class="portal-pilot portal-products">
+        <PageHeader
+            title="Productos"
+            :description="`${counts.all.toLocaleString('es-MX')} en catálogo`"
+        >
+            <template #actions>
                 <Button variant="outline" as-child>
                     <a
                         :href="exportUrl"
@@ -388,92 +350,132 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
                         ><Download class="size-4" /> Descargar Excel</a
                     >
                 </Button>
-                <Button as-child>
-                    <Link href="/admin/products/create"
-                        ><Plus class="size-4" /> Nuevo producto</Link
-                    >
+                <Button
+                    v-if="canBulk"
+                    variant="outline"
+                    title="Actualiza precios y agrega productos nuevos desde un Excel; nunca borra ni oculta productos"
+                    @click="importOpen = true"
+                >
+                    <Upload class="size-4" aria-hidden="true" /> Subir Excel de
+                    precios
                 </Button>
-            </div>
-        </header>
+                <Button class="portal-primary" @click="open(product(), $event)">
+                    <Plus class="size-4" aria-hidden="true" /> Nuevo producto
+                </Button>
+            </template>
+        </PageHeader>
 
-        <div class="grid gap-3 rounded-xl border bg-card p-3">
-            <div class="flex flex-wrap gap-2">
-                <div class="relative min-w-56 flex-1">
-                    <Search
-                        class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <Input
-                        ref="searchEl"
-                        v-model="f.search"
-                        placeholder="Buscar por nombre, SKU o marca  ( / )"
-                        aria-label="Buscar productos"
-                        class="pl-8"
-                    />
-                </div>
-                <select
-                    v-model="f.category_id"
-                    :class="field"
-                    aria-label="Categoría"
-                    @change="load()"
-                >
-                    <option value="">Todas las categorías</option>
-                    <option v-for="c in categories" :key="c.id" :value="c.id">
-                        {{ c.name }}
-                    </option>
-                </select>
-                <select
-                    v-model="f.brand_id"
-                    :class="field"
-                    aria-label="Marca"
-                    @change="load()"
-                >
-                    <option value="">Todas las marcas</option>
-                    <option v-for="b in brands" :key="b.id" :value="b.id">
-                        {{ b.name }}
-                    </option>
-                </select>
-                <select
-                    v-model.number="f.per_page"
-                    :class="field"
-                    aria-label="Por página"
-                    @change="load()"
-                >
-                    <option :value="25">25 por página</option>
-                    <option :value="50">50 por página</option>
-                    <option :value="100">100 por página</option>
-                </select>
+        <FilterBar label="Filtrar productos">
+            <div class="portal-filter-search relative">
+                <Search
+                    class="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                    ref="searchEl"
+                    v-model="f.search"
+                    placeholder="Nombre, SKU o marca…"
+                    title="Buscar productos (/)"
+                    aria-keyshortcuts="/"
+                    name="search"
+                    autocomplete="off"
+                    aria-label="Buscar productos"
+                    class="pl-8"
+                />
             </div>
-            <div class="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-0.5">
+            <details
+                class="portal-product-more"
+                :open="wideFilters || undefined"
+                :key="String(wideFilters)"
+            >
+                <summary class="portal-chip">Más filtros</summary>
+                <div class="portal-product-filter-options">
+                    <select
+                        v-model="f.category_id"
+                        :class="field"
+                        aria-label="Categoría"
+                        @change="load()"
+                    >
+                        <option value="">Todas las categorías</option>
+                        <option
+                            v-for="c in categories"
+                            :key="c.id"
+                            :value="c.id"
+                        >
+                            {{ c.name }}
+                        </option>
+                    </select>
+                    <select
+                        v-model="f.brand_id"
+                        :class="field"
+                        aria-label="Marca"
+                        @change="load()"
+                    >
+                        <option value="">Todas las marcas</option>
+                        <option v-for="b in brands" :key="b.id" :value="b.id">
+                            {{ b.name }}
+                        </option>
+                    </select>
+                    <select
+                        v-model.number="f.per_page"
+                        :class="field"
+                        aria-label="Por página"
+                        @change="load()"
+                    >
+                        <option :value="25">25 por página</option>
+                        <option :value="50">50 por página</option>
+                        <option :value="100">100 por página</option>
+                    </select>
+                    <select
+                        :class="field"
+                        :value="`${f.sort}:${f.dir}`"
+                        aria-label="Ordenar productos"
+                        @change="orderCompact"
+                    >
+                        <option value="updated:desc">
+                            Actualizados recientemente
+                        </option>
+                        <option value="updated:asc">
+                            Actualización más antigua
+                        </option>
+                        <option value="name:asc">Nombre (A–Z)</option>
+                        <option value="name:desc">Nombre (Z–A)</option>
+                        <option value="price:asc">Menor precio</option>
+                        <option value="price:desc">Mayor precio</option>
+                        <option value="stock:asc">Menos existencias</option>
+                        <option value="stock:desc">Más existencias</option>
+                    </select>
+                </div>
+            </details>
+            <template #chips>
                 <button
                     v-for="c in chips"
                     :key="c.key"
                     type="button"
-                    class="shrink-0 rounded-full border px-3 py-1 text-xs font-medium whitespace-nowrap transition"
-                    :class="
-                        f.chip === c.key
-                            ? 'border-primary bg-primary text-primary-foreground'
-                            : 'hover:bg-muted'
-                    "
+                    class="portal-chip"
+                    :aria-pressed="f.chip === c.key"
                     @click="load({ chip: c.key })"
                 >
                     {{ c.label }}
-                    <span class="ml-1 tabular-nums opacity-70">{{
+                    <span class="portal-chip-count">{{
                         counts[c.count ?? c.key] ?? 0
                     }}</span>
                 </button>
-            </div>
-        </div>
+            </template>
+        </FilterBar>
 
-        <div class="relative">
+        <div class="relative" :aria-busy="loading">
+            <p v-if="loading" class="sr-only" role="status">
+                Cargando productos…
+            </p>
             <div
                 v-if="loading"
-                class="absolute inset-x-0 top-0 z-10 h-0.5 animate-pulse bg-primary"
+                class="portal-table-progress portal-skeleton"
+                aria-hidden="true"
             />
-
-            <!-- Escritorio: tabla -->
             <div
-                class="hidden overflow-x-auto rounded-xl border md:block"
-                :class="loading ? 'opacity-60' : ''"
+                v-if="products.data.length"
+                class="portal-surface portal-table portal-product-table"
+                :class="{ 'opacity-60': loading }"
             >
                 <table class="w-full text-left text-sm">
                     <thead
@@ -558,14 +560,15 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
                             <th class="w-10 p-3"></th>
                         </tr>
                     </thead>
-                    <tbody>
+                    <TransitionGroup name="portal-list" tag="tbody">
                         <tr
                             v-for="p in products.data"
                             :key="p.id"
-                            class="border-t align-middle transition hover:bg-muted/40"
-                            :class="
-                                selected.includes(p.id) ? 'bg-primary/5' : ''
-                            "
+                            class="border-t align-middle hover:bg-muted/40"
+                            :class="{
+                                'bg-primary/5': selected.includes(p.id),
+                                'portal-record-updated': changed === p.id,
+                            }"
                         >
                             <td class="p-3">
                                 <input
@@ -579,7 +582,7 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
                                 <button
                                     type="button"
                                     class="flex items-center gap-3 text-left"
-                                    @click="openSheet(p)"
+                                    @click="open(product(p.id, true), $event)"
                                 >
                                     <img
                                         :src="thumb(p)"
@@ -624,47 +627,14 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
                                         : `$${p.cost} ${p.cost_currency}`
                                 }}
                             </td>
-                            <td class="p-2">
-                                <input
-                                    :value="p.price ?? ''"
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    placeholder="Cotizar"
-                                    :aria-label="`Precio con IVA de ${p.name}`"
-                                    class="h-8 w-28 rounded-md border bg-background px-2 text-right tabular-nums"
-                                    :class="
-                                        p.price_below_cost
-                                            ? 'border-amber-500'
-                                            : ''
-                                    "
-                                    :title="
-                                        p.price_below_cost
-                                            ? 'El precio sin IVA queda por debajo del costo'
-                                            : ''
-                                    "
-                                    @keydown.enter="
-                                        commit(
-                                            p,
-                                            'price',
-                                            $event.target as HTMLInputElement,
-                                        )
-                                    "
-                                    @keydown.esc="
-                                        cancel(
-                                            p,
-                                            'price',
-                                            $event.target as HTMLInputElement,
-                                        )
-                                    "
-                                    @blur="
-                                        commit(
-                                            p,
-                                            'price',
-                                            $event.target as HTMLInputElement,
-                                        )
-                                    "
-                                />
+                            <td
+                                class="text-right font-semibold whitespace-nowrap"
+                                :class="{
+                                    'text-amber-700 dark:text-amber-400':
+                                        p.price_below_cost,
+                                }"
+                            >
+                                {{ priceLabel(p) }}
                             </td>
                             <td
                                 v-if="canMargins"
@@ -676,81 +646,53 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
                                         : `${(p.margin * 100).toFixed(1)}%`
                                 }}
                             </td>
-                            <td
-                                v-for="col in ['stock', 'stock_24h'] as const"
-                                :key="col"
-                                class="p-2"
-                            >
-                                <input
-                                    :value="p[col]"
-                                    type="number"
-                                    min="0"
-                                    :aria-label="`${col === 'stock' ? 'Entrega inmediata' : 'Llega en 24 h'}: ${p.name}`"
-                                    class="h-8 w-16 rounded-md border bg-background px-2 text-right tabular-nums"
-                                    @keydown.enter="
-                                        commit(
-                                            p,
-                                            col,
-                                            $event.target as HTMLInputElement,
-                                        )
-                                    "
-                                    @keydown.esc="
-                                        cancel(
-                                            p,
-                                            col,
-                                            $event.target as HTMLInputElement,
-                                        )
-                                    "
-                                    @blur="
-                                        commit(
-                                            p,
-                                            col,
-                                            $event.target as HTMLInputElement,
-                                        )
-                                    "
-                                />
-                            </td>
+                            <td class="text-right">{{ p.stock }}</td>
+                            <td class="text-right">{{ p.stock_24h }}</td>
                             <td class="p-2">
                                 <span class="flex gap-1">
                                     <button
                                         type="button"
-                                        class="rounded-md p-1.5 hover:bg-muted"
+                                        class="portal-control rounded-md p-1.5 hover:bg-muted"
                                         :class="
-                                            p.is_published
-                                                ? 'text-emerald-600 dark:text-emerald-300'
+                                            flag(p, 'is_published')
+                                                ? 'text-emerald-800 dark:text-emerald-300'
                                                 : 'text-muted-foreground'
                                         "
                                         :title="
-                                            p.is_published
+                                            flag(p, 'is_published')
                                                 ? 'Publicado (clic para ocultar)'
                                                 : 'Oculto (clic para publicar)'
                                         "
+                                        :disabled="pending.has(p.id)"
+                                        :aria-pressed="flag(p, 'is_published')"
                                         @click="toggle(p, 'is_published')"
                                     >
                                         <Eye
-                                            v-if="p.is_published"
+                                            v-if="flag(p, 'is_published')"
                                             class="size-4"
                                         /><EyeOff v-else class="size-4" />
                                     </button>
                                     <button
                                         type="button"
-                                        class="rounded-md p-1.5 hover:bg-muted"
+                                        class="portal-control rounded-md p-1.5 hover:bg-muted"
                                         :class="
-                                            p.is_featured
+                                            flag(p, 'is_featured')
                                                 ? 'text-amber-500'
                                                 : 'text-muted-foreground'
                                         "
                                         :title="
-                                            p.is_featured
+                                            flag(p, 'is_featured')
                                                 ? 'Destacado'
                                                 : 'Destacar'
                                         "
+                                        :disabled="pending.has(p.id)"
+                                        :aria-pressed="flag(p, 'is_featured')"
                                         @click="toggle(p, 'is_featured')"
                                     >
                                         <Star
                                             class="size-4"
                                             :fill="
-                                                p.is_featured
+                                                flag(p, 'is_featured')
                                                     ? 'currentColor'
                                                     : 'none'
                                             "
@@ -761,85 +703,115 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
                             <td class="p-2">
                                 <button
                                     type="button"
-                                    class="rounded-md p-1.5 hover:bg-muted"
+                                    class="portal-control rounded-md p-1.5 hover:bg-muted"
                                     aria-label="Edición rápida"
-                                    @click="openSheet(p)"
+                                    @click="open(product(p.id), $event)"
                                 >
                                     <Pencil class="size-4" />
                                 </button>
                             </td>
                         </tr>
-                    </tbody>
+                    </TransitionGroup>
                 </table>
             </div>
 
-            <!-- Celular: tarjetas -->
-            <ul
-                class="grid gap-2 md:hidden"
-                :class="loading ? 'opacity-60' : ''"
-            >
-                <li
-                    v-for="p in products.data"
-                    :key="p.id"
-                    class="flex gap-3 rounded-xl border bg-card p-3"
+            <div v-if="products.data.length" class="portal-product-compact">
+                <label class="portal-chip self-start">
+                    <input v-model="allChecked" type="checkbox" /> Seleccionar
+                    todos
+                </label>
+                <TransitionGroup
+                    name="portal-list"
+                    tag="ul"
+                    class="grid gap-2"
+                    :class="{ 'opacity-60': loading }"
                 >
-                    <input
-                        v-model="selected"
-                        type="checkbox"
-                        :value="p.id"
-                        class="mt-1"
-                        :aria-label="`Seleccionar ${p.name}`"
-                    />
-                    <button
-                        type="button"
-                        class="flex min-w-0 flex-1 gap-3 text-left"
-                        @click="openSheet(p)"
+                    <li
+                        v-for="p in products.data"
+                        :key="p.id"
+                        class="portal-surface portal-product-item"
+                        :class="{ 'portal-record-updated': changed === p.id }"
                     >
-                        <img
-                            :src="thumb(p)"
-                            alt=""
-                            class="size-16 shrink-0 rounded-lg border bg-muted object-cover"
-                            loading="lazy"
-                        />
-                        <span class="min-w-0 flex-1">
-                            <span class="line-clamp-2 text-sm font-medium">{{
-                                p.name
-                            }}</span>
-                            <span class="block text-xs text-muted-foreground"
-                                >{{ p.sku }} · {{ p.category?.name }}</span
-                            >
-                            <span
-                                class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
-                            >
-                                <b class="text-sm">{{ priceLabel(p) }}</b>
+                        <label class="portal-check-target">
+                            <input
+                                v-model="selected"
+                                type="checkbox"
+                                :value="p.id"
+                                :aria-label="`Seleccionar ${p.name}`"
+                            />
+                        </label>
+                        <button
+                            type="button"
+                            class="flex min-w-0 flex-1 gap-3 text-left"
+                            @click="open(product(p.id, true), $event)"
+                        >
+                            <img
+                                :src="thumb(p)"
+                                alt=""
+                                class="size-14 shrink-0 rounded-lg border bg-muted object-cover"
+                                width="56"
+                                height="56"
+                                loading="lazy"
+                            />
+                            <span class="min-w-0 flex-1">
                                 <span
-                                    >Inmediata {{ p.stock }} · 24 h
-                                    {{ p.stock_24h }}</span
+                                    class="block text-sm font-semibold wrap-anywhere"
+                                    >{{ p.name }}</span
                                 >
                                 <span
-                                    :class="
-                                        p.is_published
-                                            ? 'text-emerald-600 dark:text-emerald-300'
-                                            : 'text-muted-foreground'
-                                    "
-                                    >{{
-                                        p.is_published ? 'Publicado' : 'Oculto'
-                                    }}</span
+                                    class="block text-xs text-muted-foreground"
+                                    >{{ p.sku }} · {{ p.category?.name }}</span
                                 >
+                                <span
+                                    class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+                                >
+                                    <b class="text-sm">{{ priceLabel(p) }}</b>
+                                    <span
+                                        >Inmediata {{ p.stock }} · 24 h
+                                        {{ p.stock_24h }}</span
+                                    >
+                                    <span
+                                        :class="
+                                            flag(p, 'is_published')
+                                                ? 'text-emerald-800 dark:text-emerald-300'
+                                                : 'text-muted-foreground'
+                                        "
+                                        >{{
+                                            flag(p, 'is_published')
+                                                ? 'Publicado'
+                                                : 'Oculto'
+                                        }}</span
+                                    >
+                                </span>
                             </span>
-                        </span>
-                    </button>
-                </li>
-            </ul>
+                        </button>
+                        <button
+                            class="portal-control portal-product-edit"
+                            :aria-label="`Edición rápida de ${p.name}`"
+                            @click="open(product(p.id), $event)"
+                        >
+                            <Pencil :size="16" aria-hidden="true" />
+                        </button>
+                    </li>
+                </TransitionGroup>
+            </div>
 
-            <div
+            <EmptyState
                 v-if="!products.data.length && !loading"
-                class="grid place-items-center gap-2 rounded-xl border border-dashed p-10 text-center"
+                class="portal-surface"
+                :icon="Boxes"
+                :title="
+                    counts.all ? 'Sin coincidencias' : 'Aún no hay productos'
+                "
+                :description="
+                    counts.all
+                        ? 'Prueba con otro nombre o quita los filtros.'
+                        : 'Agrega el primer producto al catálogo.'
+                "
             >
-                <p class="font-medium">No hay productos con estos filtros.</p>
                 <Button
+                    v-if="counts.all"
                     variant="outline"
-                    size="sm"
                     @click="
                         load({
                             search: '',
@@ -850,9 +822,19 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
                     "
                     >Quitar filtros</Button
                 >
-            </div>
-            <div v-if="loading && !products.data.length" class="grid gap-2">
-                <Skeleton v-for="n in 6" :key="n" class="h-14 w-full" />
+                <Button
+                    v-else
+                    class="portal-primary"
+                    @click="open(product(), $event)"
+                    >Nuevo producto</Button
+                >
+            </EmptyState>
+            <div
+                v-if="loading && !products.data.length"
+                class="grid gap-2"
+                aria-hidden="true"
+            >
+                <div v-for="n in 6" :key="n" class="portal-skeleton" />
             </div>
         </div>
 
@@ -874,7 +856,10 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
                     >
                     <button
                         type="button"
-                        class="min-w-9 rounded-md border px-2 py-1.5 tabular-nums"
+                        class="portal-control rounded-md border px-2 py-1.5 tabular-nums"
+                        :aria-current="
+                            n === products.current_page ? 'page' : undefined
+                        "
                         :class="
                             n === products.current_page
                                 ? 'border-primary bg-primary text-primary-foreground'
@@ -888,215 +873,43 @@ const field = 'h-9 rounded-md border bg-background px-2 text-sm';
             </span>
         </nav>
 
-        <!-- Barra de acciones de la selección -->
-        <Transition
-            enter-from-class="translate-y-full opacity-0"
-            leave-to-class="translate-y-full opacity-0"
-            enter-active-class="transition"
-            leave-active-class="transition"
-        >
-            <div
-                v-if="selected.length"
-                class="fixed inset-x-2 bottom-2 z-40 mx-auto flex max-w-5xl flex-wrap items-center gap-2 rounded-xl border bg-popover p-2.5 shadow-2xl md:inset-x-6"
+        <BulkActionBar :count="selected.length">
+            <Button size="sm" variant="outline" @click="bulk('publish')"
+                ><Eye class="size-4" /> Publicar</Button
             >
-                <b class="px-1 text-sm"
-                    >{{ selected.length }} seleccionado(s)</b
-                >
-                <Button size="sm" variant="outline" @click="bulk('publish')"
-                    ><Eye class="size-4" /> Publicar</Button
-                >
-                <Button size="sm" variant="outline" @click="bulk('hide')"
-                    ><EyeOff class="size-4" /> Ocultar</Button
-                >
-                <Button size="sm" variant="outline" @click="bulk('feature')"
-                    ><Star class="size-4" /> Destacar</Button
-                >
-                <Button size="sm" variant="outline" @click="bulk('unfeature')"
-                    >Quitar destacado</Button
-                >
-                <span class="flex gap-1">
-                    <select
-                        v-model="bulkCategory"
-                        :class="field"
-                        class="h-8 max-w-44"
-                        aria-label="Mover a categoría"
-                    >
-                        <option value="">Mover a categoría…</option>
-                        <option
-                            v-for="c in categories"
-                            :key="c.id"
-                            :value="c.id"
-                        >
-                            {{ c.name }}
-                        </option>
-                    </select>
-                    <Button
-                        size="sm"
-                        variant="outline"
-                        @click="bulk('category')"
-                        >Mover</Button
-                    >
-                </span>
-                <span v-if="canBulk" class="flex gap-1">
-                    <input
-                        v-model.number="pct"
-                        type="number"
-                        placeholder="± %"
-                        aria-label="Porcentaje de ajuste"
-                        :class="field"
-                        class="h-8 w-20"
-                    />
-                    <Button size="sm" variant="outline" @click="bulkPrice"
-                        >Ajustar precio</Button
-                    >
-                </span>
-                <button
-                    type="button"
-                    class="ml-auto rounded-md p-1.5 hover:bg-muted"
-                    aria-label="Quitar selección"
-                    @click="selected = []"
-                >
-                    <X class="size-4" />
-                </button>
-            </div>
-        </Transition>
-
-        <!-- Edición rápida -->
-        <Sheet v-model:open="sheetOpen">
-            <SheetContent
-                side="right"
-                class="w-full gap-0 overflow-y-auto sm:max-w-lg"
+            <Button size="sm" variant="outline" @click="bulk('hide')"
+                ><EyeOff class="size-4" /> Ocultar</Button
             >
-                <template v-if="active">
-                    <SheetHeader class="border-b">
-                        <SheetTitle class="pr-6 leading-snug">{{
-                            active.name
-                        }}</SheetTitle>
-                        <SheetDescription
-                            >{{ active.sku
-                            }}<template v-if="active.brand">
-                                · {{ active.brand.name }}</template
-                            ></SheetDescription
-                        >
-                    </SheetHeader>
-                    <form class="grid gap-5 p-4" @submit.prevent="saveSheet">
-                        <section class="grid gap-2">
-                            <h3 class="text-sm font-semibold">Fotos</h3>
-                            <ImageUploader
-                                :product-id="active.id"
-                                :images="active.images"
-                                @change="photosChanged"
-                            />
-                        </section>
-                        <section class="grid gap-3">
-                            <label class="grid gap-1 text-sm"
-                                >Nombre<Input v-model="qf.name" required
-                            /></label>
-                            <label class="grid gap-1 text-sm"
-                                >Categoría
-                                <select
-                                    v-model.number="qf.category_id"
-                                    :class="field"
-                                >
-                                    <option
-                                        v-for="c in categories"
-                                        :key="c.id"
-                                        :value="c.id"
-                                    >
-                                        {{ c.name }}
-                                    </option>
-                                </select>
-                            </label>
-                            <div class="grid grid-cols-2 gap-3">
-                                <label class="grid gap-1 text-sm"
-                                    >Precio con IVA<Input
-                                        v-model.number="qf.price"
-                                        type="number"
-                                        step="0.01"
-                                        min="0"
-                                        placeholder="Cotizar"
-                                /></label>
-                                <label class="grid gap-1 text-sm"
-                                    >En la tienda
-                                    <select
-                                        v-model="qf.price_mode"
-                                        :class="field"
-                                    >
-                                        <option value="show">
-                                            Mostrar precio
-                                        </option>
-                                        <option value="quote">Cotizar</option>
-                                    </select>
-                                </label>
-                                <label class="grid gap-1 text-sm"
-                                    >Costo<Input
-                                        v-model.number="qf.cost"
-                                        type="number"
-                                        step="0.01"
-                                        min="0"
-                                /></label>
-                                <label class="grid gap-1 text-sm"
-                                    >Moneda
-                                    <select
-                                        v-model="qf.cost_currency"
-                                        :class="field"
-                                    >
-                                        <option>MXN</option>
-                                        <option>USD</option>
-                                    </select>
-                                </label>
-                                <label class="grid gap-1 text-sm"
-                                    >Entrega inmediata<Input
-                                        v-model.number="qf.stock"
-                                        type="number"
-                                        min="0"
-                                /></label>
-                                <label class="grid gap-1 text-sm"
-                                    >Llega en 24 h<Input
-                                        v-model.number="qf.stock_24h"
-                                        type="number"
-                                        min="0"
-                                /></label>
-                            </div>
-                            <label class="flex items-center gap-2 text-sm"
-                                ><input
-                                    v-model="qf.is_published"
-                                    type="checkbox"
-                                />
-                                Publicado en la tienda</label
-                            >
-                            <label class="flex items-center gap-2 text-sm"
-                                ><input
-                                    v-model="qf.is_featured"
-                                    type="checkbox"
-                                />
-                                Destacado</label
-                            >
-                        </section>
-                        <div
-                            class="sticky bottom-0 -mx-4 flex flex-wrap items-center gap-2 border-t bg-background p-4"
-                        >
-                            <Button type="submit" :disabled="qfSaving">{{
-                                qfSaving ? 'Guardando…' : 'Guardar'
-                            }}</Button>
-                            <Button variant="outline" as-child
-                                ><Link
-                                    :href="`/admin/products/${active.id}/edit`"
-                                    >Abrir completo</Link
-                                ></Button
-                            >
-                            <a
-                                v-if="active.is_published"
-                                :href="`/producto/${active.slug}`"
-                                target="_blank"
-                                rel="noopener"
-                                class="ml-auto inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-                                >Ver en tienda <ExternalLink class="size-3.5"
-                            /></a>
-                        </div>
-                    </form>
-                </template>
-            </SheetContent>
-        </Sheet>
+            <Button size="sm" variant="outline" @click="bulk('feature')"
+                ><Star class="size-4" /> Destacar</Button
+            >
+            <Button size="sm" variant="outline" @click="bulk('unfeature')"
+                >Quitar destacado</Button
+            >
+            <Button size="sm" variant="outline" @click="openBulk(false, $event)"
+                >Cambiar categoría</Button
+            >
+            <Button
+                v-if="canBulk"
+                size="sm"
+                variant="outline"
+                @click="openBulk(true, $event)"
+                >Ajustar precio</Button
+            >
+            <button
+                type="button"
+                class="portal-control ml-auto rounded-md p-1.5 hover:bg-muted"
+                aria-label="Quitar selección"
+                @click="selected = []"
+            >
+                <X class="size-4" />
+            </button>
+        </BulkActionBar>
+        <PriceImportDialog
+            v-if="canBulk"
+            v-model:open="importOpen"
+            :outlet-visible="outletVisible"
+            @applied="refresh()"
+        />
     </section>
 </template>

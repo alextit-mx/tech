@@ -107,7 +107,7 @@ class BuildSuggester
         if ($this->bySlot !== null) {
             return;
         }
-        $products = Product::with('category:id,builder_slot')->where('is_published', true)
+        $products = Product::with('category:id,builder_slot')->where('is_published', true)->outletAllowed()
             ->where('price_mode', 'show')->where('price', '>', 0)
             ->where(fn ($q) => $q->where('stock', '>', 0)->orWhere('stock_24h', '>', 0))
             ->whereHas('category', fn ($q) => $q->whereNotNull('builder_slot')->where('is_visible', true))

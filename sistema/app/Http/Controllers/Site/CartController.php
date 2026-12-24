@@ -22,7 +22,7 @@ class CartController extends Controller
     {
         $ids = collect(explode(',', (string) $request->query('ids')))->map(fn ($id) => (int) $id)->filter()->take(60);
 
-        $products = Product::with('images', 'brand:id,name')->whereIn('id', $ids)->where('is_published', true)->get()
+        $products = Product::with('images', 'brand:id,name')->whereIn('id', $ids)->publiclyVisible()->get()
             ->map(fn (Product $p) => [
                 'id' => $p->id,
                 'name' => trim(($p->brand?->name ? $p->brand->name.' ' : '').$p->name),

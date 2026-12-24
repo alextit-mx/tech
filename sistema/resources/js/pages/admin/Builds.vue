@@ -12,7 +12,8 @@ import {
     TriangleAlert,
 } from '@lucide/vue';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { toast } from 'vue-sonner';
+import { alert } from '@/portal/alert';
+import { notify } from '@/portal/notify';
 import { Button } from '@/components/ui/button';
 
 type BuildRow = {
@@ -40,7 +41,7 @@ const dot = { ok: 'bg-emerald-500', low: 'bg-amber-500', none: 'bg-zinc-400' };
 const opts = {
     preserveScroll: true,
     onError: (e: Record<string, string>) =>
-        toast.error(Object.values(e)[0] ?? 'No se pudo completar.'),
+        notify.error(Object.values(e)[0] ?? 'No se pudo completar.'),
 };
 
 function publish(b: BuildRow) {
@@ -50,7 +51,7 @@ function publish(b: BuildRow) {
         {
             ...opts,
             onSuccess: () =>
-                toast.success(
+                notify.success(
                     b.is_published
                         ? 'Publicado en la tienda.'
                         : 'Oculto en la tienda.',
@@ -64,8 +65,16 @@ function move(b: BuildRow, direction: number) {
 function duplicate(b: BuildRow) {
     router.post(`/admin/builds/${b.id}/duplicate`, {}, opts);
 }
-function remove(b: BuildRow) {
-    if (confirm(`¿Borrar «${b.name}»? Los productos no se tocan.`))
+async function remove(b: BuildRow) {
+    if (
+        await alert.confirm(`¿Borrar «${b.name}»?`, {
+            text: 'Se eliminará el equipo del catálogo.',
+            buttons: [
+                { id: 'accept', label: 'Borrar equipo' },
+                { id: 'cancel', label: 'Cancelar' },
+            ],
+        })
+    )
         router.delete(`/admin/builds/${b.id}`, opts);
 }
 </script>

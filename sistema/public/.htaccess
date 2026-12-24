@@ -23,3 +23,21 @@
     RewriteCond %{REQUEST_FILENAME} !-f
     RewriteRule ^ index.php [L]
 </IfModule>
+
+# Solo archivos físicos: el HTML y las respuestas de Laravel conservan su política privada.
+<IfModule mod_setenvif.c>
+    SetEnvIf Request_URI "^/build/" hashed_asset
+    SetEnvIf Request_URI "^/uploads/" uploaded_asset
+</IfModule>
+<IfModule mod_headers.c>
+    <FilesMatch "\.(?:js|css|woff2?|ttf|otf|png|jpe?g|gif|webp|avif|svg|ico|pdf)$">
+        Header set Cache-Control "public, max-age=31536000, immutable" env=hashed_asset
+        Header set Cache-Control "public, max-age=2592000" env=uploaded_asset
+    </FilesMatch>
+    <Files "pos-sw.js">
+        Header set Cache-Control "no-cache"
+    </Files>
+</IfModule>
+<IfModule mod_deflate.c>
+    AddOutputFilterByType DEFLATE text/css text/javascript application/javascript application/json image/svg+xml
+</IfModule>

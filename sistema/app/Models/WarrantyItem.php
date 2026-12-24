@@ -10,7 +10,7 @@ class WarrantyItem extends Model
 {
     public $timestamps = false;
 
-    protected $fillable = ['warranty_id', 'description', 'serial', 'months'];
+    protected $fillable = ['warranty_id', 'product_id', 'description', 'serial', 'months'];
 
     protected $appends = ['ends_at', 'active'];
 
@@ -24,6 +24,11 @@ class WarrantyItem extends Model
     public function warranty(): BelongsTo
     {
         return $this->belongsTo(Warranty::class);
+    }
+
+    public function product(): BelongsTo
+    {
+        return $this->belongsTo(Product::class);
     }
 
     public function endsAt(): CarbonInterface

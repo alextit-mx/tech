@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useMediaQuery } from '@vueuse/core';
 import { usePage } from '@inertiajs/vue3';
 import { SidebarProvider } from '@/components/ui/sidebar';
 import type { AppVariant } from '@/types';
@@ -11,7 +12,11 @@ withDefaults(defineProps<Props>(), {
     variant: 'sidebar',
 });
 
-const isOpen = usePage().props.sidebarOpen;
+const compact = useMediaQuery('(max-width: 1100px)');
+const preference = document.cookie
+    .split('; ')
+    .find((cookie) => cookie.startsWith('sidebar_state='));
+const isOpen = preference ? usePage().props.sidebarOpen : !compact.value;
 </script>
 
 <template>

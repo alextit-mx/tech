@@ -22,7 +22,7 @@ class PortalAppearancePreviewTest extends TestCase
         $product = Product::factory()->create(['brand_id' => $brand->id, 'category_id' => $category->id,
             'name' => 'Tarjeta de video ASUS Dual RTX 4060 8GB', 'model' => 'DUAL-RTX4060-8G', 'sku' => 'ASUS-4060-8G', 'price' => 6499, 'stock' => 3, 'stock_24h' => 5]);
         Customer::create(['name' => 'Ana Pérez', 'kind' => 'registrado', 'company' => 'Estudio de diseño', 'email' => 'ana@example.test', 'phone' => '5555555555']);
-        $pages = ['quotes' => '/admin/quotes', 'quote-editor' => '/admin/quotes/create', 'products' => '/admin/products', 'product-editor' => '/admin/products/'.$product->id.'/edit',
+        $pages = ['quotes' => '/admin/quotes', 'quote-editor' => '/admin/quotes?nuevo=1', 'products' => '/admin/products', 'product-editor' => '/admin/products?editar='.$product->id,
             'customers' => '/admin/customers', 'pending-specs' => '/admin/fichas', 'builds' => '/admin/builds', 'settings' => '/admin/settings',
             'service-orders' => '/admin/service', 'warranties' => '/admin/warranties', 'service-plans' => '/admin/plans', 'banners' => '/admin/banners', 'users' => '/admin/users'];
         $output = getenv('R20_CAPTURE_DIR');

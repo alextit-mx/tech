@@ -29,7 +29,7 @@ class CustomerDetailsTest extends TestCase
             ->postJson('/admin/customers', $this->registered(['rfc' => ' aaa010101aa1 ']))
             ->assertOk()->assertJsonPath('rfc', 'AAA010101AA1')->assertJsonPath('zip', '06000');
         $customer = Customer::firstOrFail();
-        $this->patchJson('/admin/customers/'.$customer->id, $this->registered(['company' => 'Estudio actualizado']))->assertRedirect();
+        $this->patchJson('/admin/customers/'.$customer->id, $this->registered(['company' => 'Estudio actualizado']))->assertOk()->assertJsonPath('id', $customer->id);
         $this->assertSame('Estudio actualizado', $customer->fresh()->company);
         $this->assertSame('Calle de prueba 10 Int. 2, Centro, Cuauhtémoc, Ciudad de México, CP 06000', $customer->addressLine());
     }
@@ -90,7 +90,7 @@ class CustomerDetailsTest extends TestCase
             'items' => [['description' => 'Servicio de prueba', 'quantity' => 1, 'unit_price' => 116]],
         ])->assertRedirect();
         $quote = Quote::firstOrFail();
-        $this->get('/admin/quotes/'.$quote->id.'/edit')->assertInertia(fn (Assert $page) => $page->where('customer.company', 'Estudio de prueba')->where('customer.tax_zip', '06000')->has('sat.states', 32));
+        $this->getJson('/admin/quotes/'.$quote->id.'/edit')->assertOk()->assertJsonPath('customer.company', 'Estudio de prueba')->assertJsonPath('customer.tax_zip', '06000')->assertJsonCount(32, 'sat.states');
     }
 
     public function test_walk_in_stays_quick_and_customer_endpoints_require_active_authentication(): void

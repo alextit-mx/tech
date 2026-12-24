@@ -1,13 +1,21 @@
 <?php
 
+use App\Http\Controllers\Site\AssistantController;
 use App\Http\Controllers\Site\BuilderController;
 use App\Http\Controllers\Site\CartController;
+use App\Http\Controllers\Site\PcGamerController;
+use App\Http\Controllers\Site\SaleController;
 use App\Http\Controllers\Site\ShopController;
 use App\Http\Controllers\Site\SitemapController;
 use App\Http\Controllers\Site\TrackingController;
 use Illuminate\Support\Facades\Route;
 
+// El limitador `assistant` se define en AppServiceProvider (las rutas en caché no ejecutan este archivo).
 Route::get('/', [ShopController::class, 'home'])->name('home');
+Route::get('/asistente/historial', [AssistantController::class, 'history'])->middleware('throttle:60,1')->name('assistant.history');
+Route::post('/asistente/mensaje', [AssistantController::class, 'message'])->middleware('throttle:assistant')->name('assistant.message');
+Route::post('/asistente/reiniciar', [AssistantController::class, 'reset'])->middleware('throttle:30,1')->name('assistant.reset');
+Route::get('/pc-gamer', PcGamerController::class)->name('site.pc-gamer');
 Route::view('/servicio-tecnico', 'site.pages.servicio-tecnico')->name('site.service');
 Route::view('/asesoria', 'site.pages.asesoria')->name('site.advice');
 Route::view('/contacto', 'site.pages.contacto')->name('site.contact');
@@ -32,3 +40,5 @@ Route::match(['get', 'post'], '/garantia', [TrackingController::class, 'warranty
 
 Route::get('/sitemap.xml', [SitemapController::class, 'sitemap'])->name('sitemap');
 Route::get('/robots.txt', [SitemapController::class, 'robots']);
+
+Route::get('/venta/{token}', [SaleController::class, 'show'])->where('token', '[a-zA-Z0-9]{40}')->middleware('throttle:30,1')->name('sales.public');

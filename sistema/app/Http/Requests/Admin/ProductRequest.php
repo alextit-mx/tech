@@ -25,7 +25,7 @@ class ProductRequest extends FormRequest
             'short_description' => ['nullable', 'string', 'max:255'], 'description' => ['nullable', 'string'],
             'cost' => ['nullable', 'numeric', 'min:0'], 'cost_currency' => ['required', 'in:MXN,USD'],
             'price' => ['nullable', 'numeric', 'min:0'], 'price_mode' => ['required', 'in:show,quote'],
-            'stock' => ['required', 'integer', 'min:0'], 'stock_24h' => ['sometimes', 'integer', 'min:0'], 'is_published' => ['sometimes', 'boolean'], 'is_featured' => ['sometimes', 'boolean'],
+            'stock' => ['required', 'integer', 'min:0'], 'stock_24h' => ['sometimes', 'integer', 'min:0'], 'is_published' => ['sometimes', 'boolean'], 'is_featured' => ['sometimes', 'boolean'], 'keep_without_price_list' => ['sometimes', 'boolean'],
             'confirm_specs' => ['sometimes', 'boolean'], 'specs' => ['nullable', 'array'], 'warranty_months' => ['nullable', 'integer', 'min:0'],
         ];
     }

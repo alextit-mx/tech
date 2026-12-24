@@ -11,12 +11,12 @@ const props = defineProps<ToasterProps>()
 
 <template>
   <Sonner
-    :class="cn('toaster group', props.class)"
+    :class="cn('toaster group portal-layer', props.class)"
     :style="{
-      '--normal-bg': 'var(--popover)',
-      '--normal-text': 'var(--popover-foreground)',
-      '--normal-border': 'var(--border)',
-      '--border-radius': 'var(--radius)',
+      '--normal-bg': 'var(--portal-card, var(--popover))',
+      '--normal-text': 'var(--portal-ink, var(--popover-foreground))',
+      '--normal-border': 'var(--portal-control-border, var(--border))',
+      '--border-radius': 'var(--portal-radius-panel, var(--radius))',
     }"
     v-bind="props"
   >

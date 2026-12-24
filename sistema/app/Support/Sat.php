@@ -4,6 +4,10 @@ namespace App\Support;
 
 class Sat
 {
+    public const PAYMENT_FORMS = ['cash' => '01', 'debit' => '28', 'credit' => '04', 'transfer' => '03', 'other' => '99'];
+
+    public const PAYMENT_LABELS = ['cash' => 'Efectivo', 'debit' => 'Tarjeta de débito', 'credit' => 'Tarjeta de crédito', 'transfer' => 'Transferencia', 'other' => 'Otro'];
+
     // Catálogos CFDI 4.0: https://www.sat.gob.mx/sitio_internet/cfd/catalogos/catCFDI.xls
     public const REGIMES = [
         '601' => ['name' => 'General de Ley Personas Morales', 'persons' => ['moral']],

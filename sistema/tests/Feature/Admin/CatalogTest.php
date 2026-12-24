@@ -7,6 +7,7 @@ use App\Models\Category;
 use App\Models\Product;
 use App\Models\Setting;
 use App\Models\User;
+use App\Support\ImageVariants;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Cache;
@@ -98,6 +99,6 @@ class CatalogTest extends TestCase
         $image = $product->images()->firstOrFail();
         $this->assertStringEndsWith('.webp', public_path('uploads/'.$image->path));
         $this->assertFileExists(public_path('uploads/'.$image->path));
-        @unlink(public_path('uploads/'.$image->path));
+        ImageVariants::delete($image->path);
     }
 }

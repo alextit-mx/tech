@@ -57,6 +57,7 @@ export const sfx = {
         tone(880, 0.12, 'triangle', 0.04, 0.12, 1320);
     },
     remove: () => tone(400, 0.14, 'triangle', 0.035, 0, 160),
+    batch: () => tone(880, 0.16, 'triangle', 0.035, 0, 1320),
     error: () => {
         tone(220, 0.1, 'square', 0.03);
         tone(180, 0.14, 'square', 0.03, 0.1);

@@ -26,7 +26,7 @@ class QuoteService
             $quote->fill(['build_name' => $buildName, 'notes' => $notes])->save();
 
             $quantities = collect($items)->groupBy('product_id')->map(fn ($rows) => min(99, max(1, (int) $rows->sum(fn ($row) => $row['quantity'] ?? 1))));
-            $products = Product::whereIn('id', $quantities->keys())->where('is_published', true)->get()->keyBy('id');
+            $products = Product::whereIn('id', $quantities->keys())->publiclyVisible()->get()->keyBy('id');
 
             $lines = $quantities->filter(fn ($qty, $id) => $products->has($id))
                 ->map(fn ($qty, $id) => $this->lineFromProduct($products[$id], $qty))

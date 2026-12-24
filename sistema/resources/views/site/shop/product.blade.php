@@ -3,23 +3,24 @@
 @php
     $price = $product->publicPrice();
     $fullName = trim(($product->brand?->name ? $product->brand->name.' ' : '').$product->name);
-    $specs = collect($product->specs ?? [])->except('tier')->map(fn ($value, $key) => is_array($value) && isset($value['name'])
-        ? [$value['name'], $value['value']]
-        : [\App\Support\BuilderSpecs::label($key), is_bool($value) ? ($value ? 'Sí' : 'No') : (is_array($value) ? implode(', ', $value) : $value)])->values();
+    $specs = \App\Support\BuilderSpecs::display($product->specs ?? []);
     $jsonLd = array_filter([
         '@context' => 'https://schema.org',
         '@type' => 'Product',
         'name' => $fullName,
         'sku' => $product->sku,
+        // Número de parte del fabricante: ayuda a aparecer cuando buscan el modelo exacto.
+        'mpn' => $product->model ?: null,
         'description' => $product->short_description ?: $product->description,
-        'image' => $product->images->map(fn ($i) => asset('uploads/'.$i->path))->all() ?: null,
+        'image' => $product->images->map(fn ($i) => \App\Support\Seo::url('uploads/'.$i->path))->all() ?: null,
         'brand' => $product->brand ? ['@type' => 'Brand', 'name' => $product->brand->name] : null,
         'offers' => $price !== null ? [
             '@type' => 'Offer',
             'priceCurrency' => 'MXN',
             'price' => number_format($price, 2, '.', ''),
+            'itemCondition' => 'https://schema.org/NewCondition',
             'availability' => ($product->stock > 0 || $product->stock_24h > 0) ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
-            'url' => route('shop.product', $product),
+            'url' => \App\Support\Seo::url(route('shop.product', $product, false)),
             'seller' => ['@type' => 'Organization', 'name' => 'Tech Computer'],
         ] : null,
     ]);
@@ -34,6 +35,20 @@
 
 @push('head')
 <script type="application/ld+json">{!! json_encode($jsonLd, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) !!}</script>
+@php
+    // Migas para Google: Tienda › categoría padre › categoría › producto (igual que las visibles).
+    $crumbs = array_values(array_filter([
+        ['Tienda', \App\Support\Seo::url('/tienda')],
+        $product->category->parent ? [$product->category->parent->name, \App\Support\Seo::url(route('shop.category', $product->category->parent, false))] : null,
+        [$product->category->name, \App\Support\Seo::url(route('shop.category', $product->category, false))],
+        [$fullName, \App\Support\Seo::url(route('shop.product', $product, false))],
+    ]));
+@endphp
+<script type="application/ld+json">{!! json_encode([
+    '@context' => 'https://schema.org',
+    '@type' => 'BreadcrumbList',
+    'itemListElement' => array_map(fn ($c, $i) => ['@type' => 'ListItem', 'position' => $i + 1, 'name' => $c[0], 'item' => $c[1]], $crumbs, array_keys($crumbs)),
+], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG) !!}</script>
 @endpush
 
 @section('before')
@@ -46,6 +61,9 @@
         <a href="/tienda">Tienda</a>
         @if ($product->category->parent)<a href="{{ route('shop.category', $product->category->parent) }}">{{ $product->category->parent->name }}</a>@endif
         <a href="{{ route('shop.category', $product->category) }}">{{ $product->category->name }}</a>
+        @if ($product->category->slug === 'pcs-armadas' || $product->category->parent?->slug === 'pcs-armadas')
+            <a href="{{ route('site.pc-gamer') }}">Más PC gamer</a>
+        @endif
     </nav>
 
     <article class="product">
@@ -54,7 +72,7 @@
             <div @class(['gallery-main', 'showcase', 'is-pending' => $product->images->isEmpty()]) @if ($product->images->isNotEmpty()) data-gallery-stage aria-roledescription="carrusel" aria-label="Fotos de {{ $fullName }}" @endif>
                 @forelse ($product->images as $image)
                     <figure class="g-slide {{ $loop->first ? 'is-active' : '' }}" @unless ($loop->first) aria-hidden="true" @endunless>
-                        <img src="{{ asset('uploads/'.$image->path) }}" alt="{{ $fullName }}{{ $loop->count > 1 ? ' · foto '.$loop->iteration : '' }}" width="800" height="800" @unless ($loop->first) loading="lazy" @endunless />
+                        <x-product-image src="{{ asset('uploads/'.$image->path) }}" alt="{{ $fullName }}{{ $loop->count > 1 ? ' · foto '.$loop->iteration : '' }}" width="800" height="800" sizes="(max-width: 920px) min(600px, calc(100vw - 40px)), 50vw" :fetchpriority="$loop->first ? 'high' : null" :loading="$loop->first ? null : 'lazy'" />
                     </figure>
                 @empty
                     @include('site.partials.photo-pending')
@@ -73,13 +91,13 @@
                 <button class="carousel-pause" type="button" data-carousel-pause aria-pressed="false" aria-label="Pausar carrusel"><span>Pausar</span></button>
                 <div class="gallery-thumbs" role="tablist" aria-label="Elegir foto">
                     @foreach ($product->images as $image)
-                        <button class="showcase" type="button" role="tab" data-gallery-go="{{ $loop->index }}" aria-selected="{{ $loop->first ? 'true' : 'false' }}" aria-label="Ver foto {{ $loop->iteration }}"><img src="{{ asset('uploads/'.$image->path) }}" alt="" width="96" height="96" loading="lazy" /></button>
+                        <button class="showcase" type="button" role="tab" data-gallery-go="{{ $loop->index }}" aria-selected="{{ $loop->first ? 'true' : 'false' }}" aria-label="Ver foto {{ $loop->iteration }}"><x-product-image src="{{ asset('uploads/'.$image->path) }}" alt="" width="96" height="96" sizes="96px" loading="lazy" /></button>
                     @endforeach
                 </div>
             @endif
             @if ($product->images->isNotEmpty())
                 <dialog class="lightbox" data-lightbox aria-label="Fotos de {{ $fullName }}">
-                    <div class="lightbox-vitrine showcase"><img src="" alt="" data-lightbox-img /></div>
+                    <div class="lightbox-vitrine showcase"><x-product-image src="" alt="" data-lightbox-img /></div>
                     <button class="lb-close" type="button" data-lightbox-close aria-label="Cerrar">×</button>
                     @if ($product->images->count() > 1)
                         <button class="lb-arrow prev" type="button" data-lightbox-prev aria-label="Foto anterior">‹</button>
@@ -97,14 +115,14 @@
 
             <div class="buy-box hud-panel">
                 @if ($price !== null)
-                    <p class="p-price big">{{ money($price) }}<small>IVA incluido</small></p>
+                    <p class="p-price big">{{ money($price) }}<small>IVA incluido · sujeto a cambio sin previo aviso</small></p>
                 @else
                     <p class="p-price big is-quote">Cotizar<small>Te damos el precio del día por WhatsApp</small></p>
                 @endif
                 <p class="stock" data-level="{{ $product->stockLevel() }}">{{ $product->stockLabel() }}</p>
                 <dl class="stock-breakdown">
-                    <div><dt class="silk">En el local</dt><dd>{{ $product->stock }} {{ $product->stock === 1 ? 'pieza' : 'piezas' }}</dd></div>
-                    <div><dt class="silk">En 24 h</dt><dd>{{ $product->stock_24h }} {{ $product->stock_24h === 1 ? 'pieza' : 'piezas' }}</dd></div>
+                    <div><dt class="silk">Existencia en tienda</dt><dd>{{ $product->stock }} {{ $product->stock === 1 ? 'pieza' : 'piezas' }}</dd></div>
+                    <div><dt class="silk">Disponible en 24 horas</dt><dd>{{ $product->stock_24h }} {{ $product->stock_24h === 1 ? 'pieza' : 'piezas' }}</dd></div>
                 </dl>
                 <div class="qty-row">
                     <label>Cantidad <input type="number" name="quantity" inputmode="numeric" min="1" max="99" value="1" data-qty /></label>

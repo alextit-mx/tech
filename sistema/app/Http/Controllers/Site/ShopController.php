@@ -39,7 +39,7 @@ class ShopController extends Controller
         // cualquier cambio de producto, foto o equipo las renueva (ver booted() de los modelos).
         $sections = Cache::remember('shop.home', 300, fn () => view('site.shop.home-sections', $this->homeData())->render());
 
-        return view('site.shop.index', ['banners' => Banner::live()->get(), 'sections' => $sections]);
+        return view('site.shop.index', ['banners' => Banner::live()->placement('carousel')->get(), 'sections' => $sections]);
     }
 
     private function homeData(): array
@@ -65,7 +65,7 @@ class ShopController extends Controller
                 ['id' => 'video', 'eyebrow' => 'Más FPS', 'title' => 'Tarjetas de video', 'link' => $this->categoryUrl($gpu), 'items' => $rail($this->showcase()->whereIn('category_id', $gpu)->orderByDesc('is_featured')->orderByRaw("price_mode = 'quote'")->orderByDesc('price'))],
                 ['id' => 'procesadores', 'eyebrow' => 'El cerebro de tu PC', 'title' => 'Procesadores', 'link' => $this->categoryUrl($cpu), 'items' => $rail($this->showcase()->whereIn('category_id', $cpu)->orderByDesc('is_featured')->orderByRaw("price_mode = 'quote'")->orderByDesc('price'))],
                 ['id' => 'inmediata', 'eyebrow' => 'En Plaza de la Tecnología', 'title' => 'Entrega inmediata', 'link' => null, 'items' => $immediate],
-                ['id' => 'remates', 'eyebrow' => 'Precio especial', 'title' => 'Remates y caja abierta', 'link' => '/buscar?q=remate', 'items' => $rail($this->showcase()->where(fn ($w) => $w->where('short_description', 'like', '%remate%')->orWhere('short_description', 'like', '%caja abierta%'))->orderByDesc('stock'))],
+                ['id' => 'remates', 'eyebrow' => 'Precio especial', 'title' => 'Remates y caja abierta', 'link' => '/buscar?q=remate', 'items' => $rail($this->showcase()->where('is_outlet', true)->orderByDesc('stock'))],
                 ['id' => 'novedades', 'eyebrow' => 'Recién llegados', 'title' => 'Novedades', 'link' => null, 'items' => $rail($this->showcase()->latest())],
             ], fn ($r) => $r['items']->isNotEmpty()), ...$more->all()],
             'brands' => Brand::withCount(['products' => fn ($q) => $q->where('is_published', true)->whereHas('category', fn ($c) => $c->where('is_visible', true))])->orderByDesc('products_count')->limit(18)->get()->where('products_count', '>', 0)->sortBy('name')->values(),
@@ -122,7 +122,7 @@ class ShopController extends Controller
     /** Equipo armado: piezas, precio total y enlace para personalizarlo en el configurador. */
     public function build(Request $request, Build $build): View
     {
-        abort_unless($build->is_published || $request->user(), 404);
+        abort_unless($request->user() || Build::publiclyVisible()->whereKey($build->id)->exists(), 404);
         $build->load('products.images', 'products.brand:id,name', 'products.category:id,name,slug');
 
         return view('site.shop.build', ['build' => $build, 'others' => Build::live()->whereKeyNot($build->id)->with('products.images')->limit(3)->get()]);
@@ -156,7 +156,9 @@ class ShopController extends Controller
         $ids = $category->children->pluck('id')->push($category->id);
 
         $base = $this->published()->whereIn('category_id', $ids);
+        $this->validatePage($request);
         $products = $this->filter(clone $base, $request)->paginate(24)->withQueryString();
+        abort_if($products->currentPage() > $products->lastPage(), 404);
 
         return view('site.shop.category', [
             'category' => $category,
@@ -168,7 +170,7 @@ class ShopController extends Controller
 
     public function product(Product $product): View
     {
-        abort_unless($product->is_published, 404);
+        abort_unless($product->isPubliclyVisible(), 404); // incluye «remates y caja abierta» ocultos
         $product->load('images', 'brand', 'category.parent');
         $price = $product->publicPrice();
 
@@ -216,21 +218,29 @@ class ShopController extends Controller
 
     public function search(Request $request): View
     {
+        $this->validatePage($request);
         $term = trim((string) $request->query('q'));
         $products = $term === '' && ! $request->hasAny(['inmediata', 'manana', 'orden', 'min', 'max']) ? null : $this->filter($this->published()->where(fn ($q) => $q->where('name', 'like', "%{$term}%")
             ->orWhere('sku', 'like', "%{$term}%")
             ->orWhere('short_description', 'like', "%{$term}%")
             ->orWhereHas('brand', fn ($b) => $b->where('name', 'like', "%{$term}%"))), $request)->paginate(24)->withQueryString();
 
+        abort_if((int) $request->query('page', 1) > ($products?->lastPage() ?? 1), 404);
+
         return view('site.shop.search', ['term' => $term, 'products' => $products]);
+    }
+
+    private function validatePage(Request $request): void
+    {
+        $page = $request->has('page') ? $request->query('page') : '1';
+        abort_unless(is_scalar($page) && preg_match('/^[1-9][0-9]*$/D', (string) $page) && filter_var($page, FILTER_VALIDATE_INT), 404);
     }
 
     /** @return Builder<Product> */
     private function published(): Builder
     {
         return Product::with('images', 'brand:id,name,slug', 'category:id,name,slug')
-            ->where('is_published', true)
-            ->whereHas('category', fn ($q) => $q->where('is_visible', true));
+            ->publiclyVisible();
     }
 
     private function filter(Builder $query, Request $request): Builder

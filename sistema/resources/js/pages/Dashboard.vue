@@ -2,8 +2,35 @@
 import { Button } from '@/components/ui/button';
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
+import {
+    Banknote,
+    Boxes,
+    CalendarCheck,
+    Contact,
+    Inbox,
+    Plus,
+    ShoppingCart,
+    Wrench,
+} from '@lucide/vue';
+import PageHeader from '@/components/portal/PageHeader.vue';
+import EmptyState from '@/components/portal/EmptyState.vue';
+import StatCard from '@/components/portal/StatCard.vue';
+import {
+    cash,
+    customers,
+    pos,
+    products,
+    quotes,
+    sales,
+    service as serviceUrl,
+} from '@/routes/admin';
+import {
+    create as createQuote,
+    take as takeQuote,
+} from '@/routes/admin/quotes';
 
-const props = defineProps<{
+defineProps<{
+    salesToday: { count: number; total: number };
     stats: {
         count: number;
         amount: number;
@@ -40,7 +67,7 @@ const shortDate = (d: string) =>
         month: 'short',
     });
 
-const page = usePage<any>();
+const page = usePage();
 const isOwner = computed(() => page.props.auth.user.role === 'owner');
 const money = (n: number | string | null) =>
     '$' +
@@ -59,127 +86,114 @@ const month = new Date().toLocaleDateString('es-MX', {
 });
 
 function take(id: number) {
-    router.post(`/admin/quotes/${id}/take`);
+    router.post(takeQuote.url(id));
 }
 </script>
 
 <template>
     <Head title="Inicio" />
-    <section class="space-y-6 p-6">
-        <div class="flex flex-wrap items-center justify-between gap-4">
-            <div>
-                <h1>Inicio</h1>
-                <p class="text-sm text-muted-foreground">
-                    Resumen de {{ month }}
-                </p>
-            </div>
-            <Button as-child
-                ><Link href="/admin/quotes/create"
-                    >Nueva cotización</Link
-                ></Button
-            >
-        </div>
+    <section class="portal-pilot">
+        <PageHeader title="Inicio" :description="`Resumen de ${month}`">
+            <template #actions>
+                <Button class="portal-primary" as-child>
+                    <Link :href="createQuote.url()"
+                        ><Plus aria-hidden="true" />Nueva cotización</Link
+                    >
+                </Button>
+            </template>
+        </PageHeader>
 
-        <div class="dashboard-stats">
-            <div class="rounded-xl border p-5">
-                <p class="text-sm text-muted-foreground">
-                    Cotizaciones del mes
-                </p>
-                <p class="mt-1 text-3xl font-bold tabular-nums">
-                    {{ stats.count }}
-                </p>
-                <p class="text-sm text-muted-foreground">
-                    {{ money(stats.amount) }} cotizado
-                </p>
-            </div>
-            <div class="rounded-xl border p-5">
-                <p class="text-sm text-muted-foreground">Aceptadas</p>
-                <p class="mt-1 text-3xl font-bold tabular-nums">
-                    {{ stats.accepted }}
-                </p>
-                <p class="text-sm text-muted-foreground">
-                    {{ money(stats.acceptedAmount) }} vendido
-                </p>
-            </div>
+        <nav class="portal-shortcuts" aria-label="Accesos directos">
             <Link
-                href="/admin/quotes?new=1"
-                class="rounded-xl border p-5 transition hover:border-input"
-                :class="{ 'border-input bg-accent': stats.new }"
+                v-if="page.props.auth.canSell"
+                :href="pos.url()"
+                class="portal-control"
+                ><ShoppingCart :size="17" aria-hidden="true" /> Punto de
+                venta</Link
             >
-                <p class="text-sm text-muted-foreground">Nuevas sin atender</p>
-                <p
-                    class="mt-1 text-3xl font-bold tabular-nums"
-                    :class="{ 'text-[var(--red)]': stats.new }"
-                >
-                    {{ stats.new }}
-                </p>
-                <p class="text-sm text-muted-foreground">
-                    De la tienda y el configurador
-                </p>
-            </Link>
-            <div v-if="isOwner" class="rounded-xl border p-5">
-                <p class="text-sm text-muted-foreground">
-                    Margen estimado (aceptadas)
-                </p>
-                <p class="mt-1 text-3xl font-bold tabular-nums">
-                    {{ margin ? `${(margin.percent * 100).toFixed(1)}%` : '—' }}
-                </p>
-                <p class="text-sm text-muted-foreground">
-                    {{
-                        margin
-                            ? `${money(margin.amount)} sin IVA`
-                            : 'Sin ventas aceptadas'
-                    }}
-                </p>
-            </div>
+            <Link
+                v-if="page.props.auth.canSell"
+                :href="cash.url()"
+                class="portal-control"
+                ><Banknote :size="17" aria-hidden="true" /> Mi caja</Link
+            >
+            <Link :href="products.url()" class="portal-control"
+                ><Boxes :size="17" aria-hidden="true" /> Ver productos</Link
+            >
+            <Link :href="customers.url()" class="portal-control"
+                ><Contact :size="17" aria-hidden="true" /> Clientes</Link
+            >
+        </nav>
+
+        <div class="portal-kpis" aria-label="Cifras del mostrador">
+            <StatCard
+                label="Ventas de hoy"
+                :value="salesToday.count"
+                :detail="`${money(salesToday.total)} cobrado`"
+                :href="page.props.auth.canSell ? sales.url() : undefined"
+            />
+            <StatCard
+                label="Cotizaciones del mes"
+                :value="stats.count"
+                :detail="`${money(stats.amount)} cotizado`"
+                :href="quotes.url()"
+            />
+            <StatCard
+                label="Aceptadas"
+                :value="stats.accepted"
+                :detail="`${money(stats.acceptedAmount)} vendido`"
+            />
+            <StatCard
+                label="Nuevas sin atender"
+                :value="stats.new"
+                detail="Tienda y configurador"
+                :href="quotes.url({ query: { new: 1 } })"
+            />
+            <StatCard
+                v-if="isOwner"
+                label="Margen estimado"
+                :value="margin ? margin.percent * 100 : null"
+                :detail="
+                    margin
+                        ? `${money(margin.amount)} sin IVA`
+                        : 'Sin ventas aceptadas'
+                "
+                percent
+            />
         </div>
 
-        <div class="dashboard-panels grid gap-6 xl:grid-cols-2">
-            <div class="rounded-xl border">
-                <h2 class="border-b p-4 font-semibold">
-                    {{ isOwner ? 'Por vendedor' : 'Mis números del mes' }}
-                </h2>
-                <table class="w-full text-sm">
-                    <thead class="text-left text-muted-foreground">
-                        <tr>
-                            <th class="p-3">Nombre</th>
-                            <th class="p-3 text-right">Cotizaciones</th>
-                            <th class="p-3 text-right">Vendido</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="s in sellers" :key="s.id" class="border-t">
-                            <td class="p-3">{{ s.name }}</td>
-                            <td class="p-3 text-right tabular-nums">
-                                {{ s.month_count }}
-                            </td>
-                            <td class="p-3 text-right tabular-nums">
-                                {{ money(s.month_accepted) }}
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
-
-            <div class="rounded-xl border">
-                <h2 class="border-b p-4 font-semibold">Nuevas de la web</h2>
-                <p
+        <div class="portal-dashboard-grid">
+            <div class="portal-surface">
+                <div class="portal-panel-heading">
+                    <h2>Actividad reciente</h2>
+                    <Link :href="quotes.url({ query: { new: 1 } })"
+                        >Ver nuevas cotizaciones</Link
+                    >
+                </div>
+                <EmptyState
                     v-if="!recent.length"
-                    class="p-4 text-sm text-muted-foreground"
+                    title="Estás al día"
+                    description="Aquí llegan las cotizaciones de la tienda y del configurador."
+                    :icon="Inbox"
+                />
+                <TransitionGroup
+                    name="portal-list"
+                    tag="ul"
+                    class="portal-dashboard-list"
                 >
-                    No hay cotizaciones pendientes de atender.
-                </p>
-                <ul>
                     <li
                         v-for="q in recent"
                         :key="q.id"
-                        class="flex items-center justify-between gap-3 border-t p-3 text-sm"
+                        class="flex flex-wrap items-center justify-between gap-2"
                     >
-                        <div>
+                        <div class="min-w-0 wrap-anywhere">
                             <p class="font-semibold">
-                                {{ q.folio }} · {{ q.customer?.name }}
+                                {{ q.folio
+                                }}<template v-if="q.customer">
+                                    · {{ q.customer.name }}</template
+                                >
                             </p>
-                            <p class="text-muted-foreground">
+                            <p class="text-sm text-muted-foreground">
                                 {{ sources[q.source]
                                 }}{{
                                     q.build_name ? ` · ${q.build_name}` : ''
@@ -187,65 +201,82 @@ function take(id: number) {
                                 · {{ money(q.total) }}
                             </p>
                         </div>
-                        <Button
-                            class="rounded bg-primary px-3 py-1.5 font-semibold text-primary-foreground"
-                            @click="take(q.id)"
+                        <Button variant="outline" @click="take(q.id)"
+                            >Tomar</Button
                         >
-                            Tomar
-                        </Button>
                     </li>
-                </ul>
+                </TransitionGroup>
             </div>
-        </div>
-
-        <div class="dashboard-panels grid gap-6 xl:grid-cols-2">
-            <div class="rounded-xl border">
-                <h2 class="flex justify-between border-b p-4 font-semibold">
-                    Equipos en el local
-                    <Link
-                        href="/admin/service"
-                        class="text-sm font-normal underline"
-                        >Ver órdenes</Link
-                    >
-                </h2>
-                <p
+            <div class="portal-surface portal-table">
+                <div class="portal-panel-heading">
+                    <h2>
+                        {{ isOwner ? 'Por vendedor' : 'Mis números del mes' }}
+                    </h2>
+                </div>
+                <table class="text-sm">
+                    <thead class="text-left">
+                        <tr>
+                            <th scope="col">Nombre</th>
+                            <th scope="col" class="text-right">Cotizaciones</th>
+                            <th scope="col" class="text-right">Vendido</th>
+                        </tr>
+                    </thead>
+                    <TransitionGroup name="portal-list" tag="tbody">
+                        <tr v-for="s in sellers" :key="s.id" class="border-t">
+                            <td class="font-medium">{{ s.name }}</td>
+                            <td class="text-right">{{ s.month_count }}</td>
+                            <td class="text-right">
+                                {{ money(s.month_accepted) }}
+                            </td>
+                        </tr>
+                    </TransitionGroup>
+                </table>
+            </div>
+            <div class="portal-surface">
+                <div class="portal-panel-heading">
+                    <h2>Equipos en el local</h2>
+                    <Link :href="serviceUrl.url()">Ver órdenes</Link>
+                </div>
+                <EmptyState
                     v-if="!Object.keys(service.open).length"
-                    class="p-4 text-sm text-muted-foreground"
+                    title="Sin equipos en servicio"
+                    :icon="Wrench"
+                />
+                <TransitionGroup
+                    v-else
+                    name="portal-list"
+                    tag="div"
+                    class="flex flex-wrap gap-2 p-4"
                 >
-                    No hay equipos en servicio.
-                </p>
-                <div class="flex flex-wrap gap-3 p-4">
                     <Link
                         v-for="(total, status) in service.open"
                         :key="status"
-                        :href="`/admin/service?status=${status}`"
-                        class="rounded-lg border px-4 py-3 hover:border-input"
-                        :class="{
-                            'border-input bg-accent': status === 'ready',
-                        }"
+                        :href="serviceUrl.url({ query: { status } })"
+                        class="portal-chip"
+                        :class="{ 'bg-accent': status === 'ready' }"
                     >
-                        <p class="text-2xl font-bold tabular-nums">
-                            {{ total }}
-                        </p>
-                        <p class="text-sm text-muted-foreground">
-                            {{ service.statuses[status] }}
-                        </p>
+                        {{ service.statuses[status] }} <span>{{ total }}</span>
                     </Link>
-                </div>
+                </TransitionGroup>
             </div>
-            <div class="rounded-xl border">
-                <h2 class="border-b p-4 font-semibold">Vencen en 30 días</h2>
-                <p
+            <div class="portal-surface">
+                <div class="portal-panel-heading">
+                    <h2>Vencen en 30 días</h2>
+                </div>
+                <EmptyState
                     v-if="!expiring.warranties.length && !expiring.plans.length"
-                    class="p-4 text-sm text-muted-foreground"
+                    title="Sin vencimientos próximos"
+                    :icon="CalendarCheck"
+                />
+                <TransitionGroup
+                    name="portal-list"
+                    tag="ul"
+                    class="portal-dashboard-list text-sm"
                 >
-                    Nada por vencer.
-                </p>
-                <ul class="text-sm">
                     <li
                         v-for="w in expiring.warranties"
-                        :key="w.folio"
-                        class="flex justify-between border-t p-3"
+                        :key="`w-${w.folio}`"
+                        class="flex flex-wrap items-center justify-between gap-2"
                     >
                         <span>Garantía {{ w.folio }} · {{ w.customer }}</span
                         ><span class="text-muted-foreground">{{
@@ -254,15 +285,15 @@ function take(id: number) {
                     </li>
                     <li
                         v-for="p in expiring.plans"
-                        :key="p.folio"
-                        class="flex justify-between border-t p-3"
+                        :key="`p-${p.folio}`"
+                        class="flex flex-wrap items-center justify-between gap-2"
                     >
                         <span>Póliza {{ p.folio }} · {{ p.customer }}</span
                         ><span class="text-muted-foreground">{{
                             shortDate(p.ends_at)
                         }}</span>
                     </li>
-                </ul>
+                </TransitionGroup>
             </div>
         </div>
     </section>

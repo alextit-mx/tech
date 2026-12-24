@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Link, router } from '@inertiajs/vue3';
 import { ref } from 'vue';
-import { toast } from 'vue-sonner';
+import { notify } from '@/portal/notify';
 import SpecInput from '@/components/SpecInput.vue';
 import { Button } from '@/components/ui/button';
 import { http, firstError } from '@/lib/http';
@@ -64,7 +64,7 @@ async function save() {
     saving.value = false;
     if (!result.ok) {
         errors.value = result.data?.errors ?? {};
-        toast.error(firstError(result.data));
+        notify.error(firstError(result.data));
         return;
     }
     row.value = result.data.product;
@@ -72,7 +72,7 @@ async function save() {
     values.value = Object.fromEntries(
         row.value.pending.map((key) => [key, row.value.specs[key] ?? null]),
     );
-    toast.success(
+    notify.success(
         completed.value
             ? 'Ficha confirmada. Producto retirado de pendientes.'
             : 'Cambios guardados. Aún hay campos pendientes.',

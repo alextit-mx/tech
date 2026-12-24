@@ -191,9 +191,6 @@ body:not(.builder-page) {
         margin: 28px 0 0;
         font: 500 14px/1.65 var(--body);
     }
-    .hero-slide .post .row:not(:last-child) {
-        display: none;
-    }
     .hero-slide .post .label {
         min-width: 120px;
     }

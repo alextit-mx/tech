@@ -3,10 +3,7 @@
  * se arma al cargar y, al bajar, se separa como una vista explotada.
  */
 import * as THREE from "three";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
+import { createBloom } from "./emblem-bloom.js";
 import gsap from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
 
@@ -137,10 +134,8 @@ export async function mountEmblem({ canvas, src, scatterTrigger, reduced, mobile
     scene.add(rig);
 
     /* Brillo neón. */
-    const composer = new EffectComposer(renderer);
-    composer.addPass(new RenderPass(scene, camera));
-    composer.addPass(new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), mobile ? 0.6 : 0.85, 0.55, 0.1));
-    composer.addPass(new OutputPass());
+    const composer = createBloom(renderer, scene, camera, { mobile });
+    canvas.dataset.postprocessing = 'full';
 
     /* A la derecha en escritorio; arriba y más chico en celular. */
     const origin = new THREE.Vector3();
@@ -189,7 +184,9 @@ export async function mountEmblem({ canvas, src, scatterTrigger, reduced, mobile
     });
 
     const clock = new THREE.Clock();
+    let ready = false;
     const render = () => {
+        if (document.hidden) return;
         const delta = Math.min(clock.getDelta(), 0.05);
         const k = 1 - Math.pow(1 - 0.06, delta * 60);
         if (!reduced) uniforms.uTime.value += delta;
@@ -200,6 +197,10 @@ export async function mountEmblem({ canvas, src, scatterTrigger, reduced, mobile
         rig.rotation.y += (targetY - rig.rotation.y) * k;
         rig.rotation.x += (pointer.y * 0.3 - rig.rotation.x) * k;
         composer.render();
+        if (!ready) {
+            ready = true;
+            document.documentElement.classList.add('emblem-ready');
+        }
     };
     const visibility = () => {
         renderer.setAnimationLoop(null);
@@ -212,7 +213,7 @@ export async function mountEmblem({ canvas, src, scatterTrigger, reduced, mobile
     };
     document.addEventListener('visibilitychange', visibility);
     if (reduced) {
-        window.addEventListener('scroll', () => { if (!document.hidden) render(); }, { passive: true });
+        window.addEventListener('scroll', render, { passive: true });
         window.addEventListener('resize', render);
     }
     visibility();

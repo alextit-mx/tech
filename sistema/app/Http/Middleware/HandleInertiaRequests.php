@@ -46,6 +46,7 @@ class HandleInertiaRequests extends Middleware
             'pendingSpecsCount' => fn () => $request->user()?->can('edit-products') ? array_sum(PendingSpecs::counts()) : null,
             'auth' => [
                 'user' => $request->user(),
+                'canSell' => $request->user()?->can('sell') ?? false,
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

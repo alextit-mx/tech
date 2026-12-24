@@ -2,8 +2,17 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Collection;
+
 class BuilderSpecs
 {
+    public static function display(array $specs): Collection
+    {
+        return collect($specs)->except('tier')->map(fn ($value, $key) => is_array($value) && isset($value['name'])
+            ? [$value['name'], $value['value']]
+            : [self::label($key), is_bool($value) ? ($value ? 'Sí' : 'No') : (is_array($value) ? implode(', ', $value) : $value)])->values();
+    }
+
     public const SCHEMAS = [
         'cpu' => ['series' => 'string', 'power_w' => 'integer', 'socket' => 'string', 'cores' => 'integer', 'threads' => 'integer', 'tdp_w' => 'integer', 'igpu' => 'boolean', 'tier' => 'tier'],
         'motherboard' => ['chipset' => 'string', 'ram_slots' => 'integer', 'max_ram_gb' => 'integer', 'socket' => 'string', 'memory_type' => 'memory', 'form_factor' => 'form', 'm2_slots' => 'integer'],

@@ -1,6 +1,6 @@
 @extends('layouts.site')
 
-@section('title', ($term !== '' ? 'Resultados para "'.$term.'"' : 'Buscar').' | Tech Computer')
+@section('title', ($term !== '' ? 'Resultados para "'.$term.'"' : 'Buscar').(($products?->currentPage() ?? 1) > 1 ? ' · Página '.$products->currentPage() : '').' | Tech Computer')
 @section('description', 'Busca procesadores, tarjetas de video, periféricos, impresoras y consumibles en Tech Computer.')
 
 @push('head')
@@ -31,7 +31,7 @@
                 @if (request()->filled($key))<input type="hidden" name="{{ $key }}" value="{{ request($key) }}" />@endif
             @endforeach
             <label class="check"><input type="checkbox" name="inmediata" value="1" @checked(request()->boolean('inmediata')) /> Entrega inmediata</label>
-            <label class="check"><input type="checkbox" name="manana" value="1" @checked(request()->boolean('manana')) /> Local o en 24 h</label>
+            <label class="check"><input type="checkbox" name="manana" value="1" @checked(request()->boolean('manana')) /> Disponible en tienda o en 24 horas</label>
             <label class="sort">Ordenar
                 <select name="orden">
                     <option value="">Recomendados</option>
